@@ -1,18 +1,10 @@
-// Handset, the client half: PROTOTYPE (prototype/ui-variants), on stub data (no model is called).
-// Round 1 verdict (2026-11-29, DJLegends): B, the floating handset, wins. A (a Σ chat window with a
-// tab bar) and C (a dock beside the chat / a peek bar + sheet on a phone) are dropped; they live at 5bfa17d.
-//   B  handset  a floating device with a home screen, opened from a draggable launcher
-// It also draws a phone card inside the newest reply (message.enhance), the way texts would appear in
-// the story. A floating bar (only while a conversation is on screen) fakes an incoming text.
-import { createStore, hueOf } from './core/stub.js';
+// Handset, the client half: the floating phone over the open conversation (a draggable launcher and a
+// device; full screen on a phone), and a phone card in each reply where the story sent a text.
+// The look was settled by prototype round 1 (B, the floating handset; see prototype/ui-variants).
+import { createStore } from './store.js';
 import { createPhone } from './phone.js';
-
-const ID = 'handset';
-const VARIANTS = [
-    { id: 'handset', key: 'B', label: 'Handset' },
-];
-// read at module load: Sigma's boot rewrites the URL before a view renders
-const URL_VARIANT = (() => { try { return new URLSearchParams(location.search).get(`${ID}-variant`); } catch { return null; } })();
+import { splitTags, hasTags, isUser, slug } from './core/phone-core.js';
+import { hueOf, shortName } from './core/view-helpers.js';
 
 let teardown = [];
 
@@ -20,20 +12,17 @@ export default {
     init(ctx) {
         const { CoreAPI } = ctx;
         const esc = (s) => CoreAPI.escapeHtml(String(s ?? ''));
-        const store = createStore();
         const isMobile = () => document.documentElement.classList.contains('cl-mobile');
-        const variant = () => {
-            const v = URL_VARIANT || ctx.settings.get('protoVariant');
-            return VARIANTS.some(x => x.id === v) ? v : 'handset';
+        // a failed call names who answered and why
+        const showError = (e) => {
+            const status = e?.status ? ` (${e.status})` : '';
+            CoreAPI.showToast(`Phone${status}: ${e?.data?.error || e?.message || e}`, 'error', 6000);
+            ctx.log('error', e);
         };
-        let mounted = null; // { id, open(threadId), destroy() }
+        const store = createStore({ call: ctx.server.call, onError: showError });
+        let mounted = null;
 
-        const onReference = (threadId, what) => {
-            if (what === 'arrive') CoreAPI.showToast('Prototype: handing the scene back needs a reply command Sigma does not have yet (requested from Reaper).', 'info', 5000);
-            else CoreAPI.showToast('Prototype: this conversation would ride along with your next roleplay message.', 'info', 4000);
-        };
-
-        // ---------------- B: floating handset ----------------
+        // ---------------- the handset ----------------
         function mountHandset() {
             const host = document.getElementById('chatsConversation');
             if (!host) return null;
@@ -45,27 +34,36 @@ export default {
             const device = document.createElement('div');
             device.className = 'hs-device';
             device.hidden = true;
+            device.setAttribute('role', 'dialog');
+            device.setAttribute('aria-label', 'Phone');
             device.innerHTML = `<div class="hs-device-bezel"><button type="button" class="hs-device-close" title="Put the phone away" aria-label="Put the phone away"><i class="fa-solid fa-xmark"></i></button>
                 <div class="hs-device-screen"></div></div>`;
             host.append(launcher, device);
-            const phone = createPhone(device.querySelector('.hs-device-screen'), { store, esc, onReference });
+            const phone = createPhone(device.querySelector('.hs-device-screen'), {
+                store, esc, onError: showError,
+                onReference: () => CoreAPI.showToast('Referencing a conversation in the roleplay comes in a later version.', 'info', 4000),
+            });
             const paintLauncher = () => {
                 const n = store.totalUnread();
                 launcher.innerHTML = `<i class="fa-solid fa-mobile-screen-button"></i>${n ? `<span class="hs-unread">${n > 99 ? '99+' : n}</span>` : ''}`;
             };
             const offStore = store.subscribe((ev) => {
                 paintLauncher();
-                if (ev.incoming) { launcher.classList.remove('is-buzz'); void launcher.offsetWidth; launcher.classList.add('is-buzz'); }
+                if (ev.incoming && device.hidden) { launcher.classList.remove('is-buzz'); void launcher.offsetWidth; launcher.classList.add('is-buzz'); }
             });
             paintLauncher();
-            const open = (threadId) => {
+            const open = (convId) => {
                 device.hidden = false;
                 launcher.classList.add('is-open');
                 requestAnimationFrame(() => device.classList.add('is-in'));
-                if (threadId) phone.openThread(threadId); else phone.render();
+                if (convId) phone.openThread(convId); else phone.render();
             };
-            const close = () => { device.classList.remove('is-in'); launcher.classList.remove('is-open'); setTimeout(() => { if (!device.classList.contains('is-in')) device.hidden = true; }, 220); };
-            // drag the launcher (and the phone by its bezel) on desktop; a tap that never moved opens it
+            const close = () => {
+                device.classList.remove('is-in');
+                launcher.classList.remove('is-open');
+                setTimeout(() => { if (!device.classList.contains('is-in')) device.hidden = true; }, 220);
+            };
+            // drag the launcher anywhere, and the phone by its frame (desktop); a tap that never moved opens it
             const drag = (handle, target, onTap) => {
                 let start = null;
                 handle.addEventListener('pointerdown', (e) => {
@@ -87,127 +85,174 @@ export default {
                     target.style.top = `${Math.max(0, Math.min(hr.height - r.height, start.t + dy))}px`;
                     target.style.right = 'auto'; target.style.bottom = 'auto';
                 });
-                handle.addEventListener('pointerup', () => { const s = start; start = null; if (s && !s.moved) onTap?.(); });
+                const end = () => {
+                    const s = start; start = null;
+                    if (s && !s.moved) onTap?.();
+                    else if (s && target === launcher) saveLauncher();
+                };
+                handle.addEventListener('pointerup', end);
+                handle.addEventListener('pointercancel', () => { start = null; });
             };
+            // where the reader left the launcher, per form factor, as fractions of the conversation
+            const formKey = () => (isMobile() ? 'phone' : 'desktop');
+            const saveLauncher = () => {
+                const hr = host.getBoundingClientRect(); const r = launcher.getBoundingClientRect();
+                if (!hr.width || !hr.height) return;
+                const all = { ...(ctx.settings.get('launcher') || {}) };
+                all[formKey()] = { x: +((r.left - hr.left) / hr.width).toFixed(4), y: +((r.top - hr.top) / hr.height).toFixed(4) };
+                ctx.settings.set('launcher', all);
+            };
+            const placeLauncher = () => {
+                const at = (ctx.settings.get('launcher') || {})[formKey()];
+                for (const k of ['left', 'top', 'right', 'bottom']) launcher.style[k] = '';
+                if (!at) return;
+                const hr = host.getBoundingClientRect();
+                if (!hr.width || !hr.height) return;
+                launcher.style.left = `${Math.max(0, Math.min(hr.width - 52, at.x * hr.width))}px`;
+                launcher.style.top = `${Math.max(0, Math.min(hr.height - 52, at.y * hr.height))}px`;
+                launcher.style.right = 'auto'; launcher.style.bottom = 'auto';
+            };
+            const ro = new ResizeObserver(() => placeLauncher());
+            ro.observe(host);
             drag(launcher, launcher, () => (device.hidden ? open() : close()));
             drag(device, device, null);
             device.querySelector('.hs-device-close').addEventListener('click', close);
             const onKey = (e) => { if (e.key === 'Escape' && !device.hidden) close(); };
             document.addEventListener('keydown', onKey);
-            return { id: 'handset', open, destroy() { offStore(); phone.destroy(); document.removeEventListener('keydown', onKey); launcher.remove(); device.remove(); } };
+            return { launcher, open, close, place: placeLauncher, destroy() { offStore(); ro.disconnect(); phone.destroy(); document.removeEventListener('keydown', onKey); launcher.remove(); device.remove(); } };
         }
-
-        // ---------------- mounting the chosen variant ----------------
-        function mount() {
+        function ensureMounted() {
+            if (mounted && mounted.launcher.isConnected) return mounted;
             mounted?.destroy?.();
-            mounted = null;
-            const v = variant();
             mounted = mountHandset();
-            document.documentElement.dataset.hsVariant = v;
-            paintSwitcher();
-            placeSwitcher();
-            placeInsertSoon();
+            return mounted;
         }
-        const openPhone = (threadId) => mounted?.open(threadId);
 
-        // ---------------- the phone card inside the newest reply ----------------
-        let insertQueued = false;
-        function placeInsertSoon() {
-            if (insertQueued) return;
-            insertQueued = true;
-            requestAnimationFrame(() => { insertQueued = false; placeInsert(); });
+        // ---------------- following the open chat ----------------
+        function follow(chatId) {
+            if (!chatId) return;
+            ensureMounted();
+            if (store.chatId !== chatId) { mounted?.close?.(); void store.show(chatId); }
         }
-        function insertHtml() {
-            const c = store.conv('gc');
-            const tail = c.messages.slice(-3);
-            return `<div class="hs-insert-head"><i class="fa-solid fa-mobile-screen-button"></i>
-                <span class="hs-insert-title">${esc(c.title.split(' (')[0])}</span>
-                <span class="hs-insert-meta">${c.unread ? `${c.unread} new` : 'read'}</span>
-                <button type="button" class="hs-insert-open" data-hs-insert-open>Open<i class="fa-solid fa-arrow-up-right-from-square"></i></button></div>
-                <div class="hs-insert-thread">${tail.map(m => `<div class="hs-insert-line"><span class="hs-insert-who" style="--hs-hue:${hueOf(m.from)}">${esc(m.from === 'me' ? 'You' : store.contact(m.from).short)}</span>
-                    <span class="hs-insert-text">${esc(m.kind === 'photo' ? 'Photo' : m.kind === 'voice' ? 'Voice message' : m.text)}</span></div>`).join('')}</div>`;
+        ctx.events.on('conversation.changed', ({ chatId }) => { if (chatId) follow(chatId); else mounted?.close?.(); });
+        // the story wrote, swiped, edited or deleted a text: the phone reads its chat again
+        const reloadSoon = (() => { let t = null; return () => { clearTimeout(t); t = setTimeout(() => void store.reload(), 300); }; })();
+        ctx.events.on('generation.ended', ({ chatId }) => { if (chatId === store.chatId) reloadSoon(); });
+        for (const name of ['message.updated', 'message.deleted', 'message.created']) {
+            ctx.events.on(name, ({ chatId }) => { if (chatId && chatId === store.chatId) reloadSoon(); });
         }
-        function placeInsert() {
-            const list = document.querySelectorAll('#chatConvMessages .chat-conv-msg.assistant:not(.streaming)');
-            const target = list[list.length - 1];
-            document.querySelectorAll('.hs-insert').forEach(n => { if (n.closest('.chat-conv-msg') !== target) n.remove(); });
-            if (!target) return;
-            let card = target.querySelector('.hs-insert');
-            if (!card) {
-                card = document.createElement('div');
-                card.className = 'hs-insert';
-                card.setAttribute('role', 'group');
-                card.setAttribute('aria-label', 'Texts on the phone');
-                const text = target.querySelector('.chat-conv-msg-text');
-                (text || target).after(card);
-                card.addEventListener('click', (e) => { if (e.target.closest('[data-hs-insert-open], .hs-insert-thread')) openPhone('gc'); });
-            }
-            card.innerHTML = insertHtml();
-        }
-        ctx.hooks.add('message.enhance', () => { placeInsertSoon(); });
-        store.subscribe(() => placeInsertSoon());
+        ctx.events.on('ui.formFactorChanged', () => mounted?.place?.());
+        ctx.events.on('chat.updated', ({ ids, origin }) => { if (origin === 'remote' && ids.includes(store.chatId)) reloadSoon(); });
 
-        // ---------------- the prototype switcher ----------------
-        const sw = document.createElement('div');
-        sw.className = 'hs-proto';
-        sw.hidden = true;
-        document.body.appendChild(sw);
-        function paintSwitcher() {
-            const v = variant();
-            sw.innerHTML = `<span class="hs-proto-tag">Handset prototype</span>
-                <div class="cl-seg">${VARIANTS.map(x => `<button type="button" class="cl-seg-btn${x.id === v ? ' active' : ''}" data-hs-variant="${x.id}" title="${x.key}: ${x.label}">${x.key} · ${x.label}</button>`).join('')}</div>
-                <button type="button" class="glass-btn hs-proto-sim" data-hs-sim title="Fake an incoming text"><i class="fa-solid fa-bell"></i> Text</button>`;
-        }
-        sw.addEventListener('click', (e) => {
-            const b = e.target.closest('[data-hs-variant]');
-            if (b) { ctx.settings.set('protoVariant', b.dataset.hsVariant); mount(); return; }
-            if (e.target.closest('[data-hs-sim]')) {
-                store.simulateIncoming();
+        // ---------------- the phone card in a reply ----------------
+        // A reply that holds <phone> tags is drawn again from its text: the prose through the app's own
+        // formatter, each run of texts as a card's place; message.enhance fills the cards.
+        ctx.hooks.add('message.render', (html, { message, format }) => {
+            const text = ctx.messages.shown(message);
+            if (!hasTags(text)) return undefined;
+            let out = '';
+            let run = -1;
+            let k = 0;
+            for (const p of splitTags(text)) {
+                if (p.type === 'phone') {
+                    if (run < 0) { run = k++; out += `<div class="hs-insert" data-hs-run="${run}"></div>`; }
+                    continue;
+                }
+                if (!p.text.trim()) continue;
+                run = -1;
+                out += format(p.text);
             }
+            return out;
         });
-        // the switcher shows only while a conversation is on screen; on a phone it sits above the composer
-        let io = null;
-        function placeSwitcher() {
-            const win = document.getElementById('chatConvWindow');
-            const conv = document.getElementById('chatsConversation');
-            const visible = !!win && !!conv && !conv.classList.contains('hidden') && win.getBoundingClientRect().height > 0;
-            sw.hidden = !visible;
-            const mobile = isMobile();
-            sw.classList.toggle('is-mobile', mobile);
-            // on a phone the bar sits in the column above the composer, never over the transcript
-            const composer = document.querySelector('#chatConvWindow .chat-conv-column > .chat-conv-composer');
-            if (mobile && composer) {
-                if (sw.nextElementSibling !== composer) composer.before(sw);
-            } else if (!mobile && sw.parentElement !== document.body) document.body.appendChild(sw);
-            if (visible && !mounted) mount();
+        ctx.hooks.add('message.enhance', ({ chatId, el, message }) => {
+            follow(chatId);
+            const text = ctx.messages.shown(message);
+            if (!hasTags(text)) return;
+            const runs = [];
+            let cur = null;
+            for (const p of splitTags(text)) {
+                if (p.type === 'phone') { if (!cur) { cur = []; runs.push(cur); } cur.push(p); } else if (p.text.trim()) cur = null;
+            }
+            el.querySelectorAll('.hs-insert').forEach((slotEl, i) => { if (runs[i]) fillCard(slotEl, runs[i], message); });
+        });
+        function convIdFor(p, message) {
+            const names = store.view?.names || { userName: '', charName: message?.name || '' };
+            if (p.chat) return { id: `gc:${slug(p.chat)}`, title: p.chat };
+            const mine = isUser(p.from, names.userName);
+            const other = mine ? (p.to && !isUser(p.to, names.userName) ? p.to : names.charName) : (p.from || names.charName);
+            return { id: `dm:${slug(other)}`, title: other };
         }
-        function watch() {
-            const win = document.getElementById('chatConvWindow');
-            if (win && !io) { io = new IntersectionObserver(placeSwitcher); io.observe(win); }
-            placeSwitcher();
+        function fillCard(card, texts, message) {
+            const names = store.view?.names || { userName: '' };
+            const head = convIdFor(texts[0], message);
+            card.setAttribute('role', 'group');
+            card.setAttribute('aria-label', `Texts: ${head.title}`);
+            card.innerHTML = `<div class="hs-insert-head"><i class="fa-solid fa-mobile-screen-button"></i>
+                <span class="hs-insert-title">${esc(head.title)}</span><span class="hs-insert-meta">${texts.length > 1 ? `${texts.length} texts` : 'text'}</span>
+                <button type="button" class="hs-insert-open" data-hs-insert-open>Open<i class="fa-solid fa-arrow-up-right-from-square"></i></button></div>
+                <div class="hs-insert-thread">${texts.map(t => {
+                    const mine = isUser(t.from, names.userName);
+                    const who = mine ? 'You' : shortName(t.from || head.title);
+                    return `<div class="hs-insert-line${mine ? ' is-mine' : ''}"><span class="hs-insert-who" style="--hs-hue:${hueOf(slug(t.from || head.title))}">${esc(who)}</span><span class="hs-insert-text">${esc(t.text)}</span></div>`;
+                }).join('')}</div>`;
+            card.onclick = (e) => {
+                if (!e.target.closest('[data-hs-insert-open], .hs-insert-thread')) return;
+                ensureMounted()?.open(head.id);
+            };
         }
-        const onKey = (e) => {
-            if (sw.hidden || e.target.closest?.('input, textarea, [contenteditable="true"]')) return;
-            if (!e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-            const i = VARIANTS.findIndex(x => x.id === variant());
-            const next = VARIANTS[(i + (e.key === 'ArrowRight' ? 1 : VARIANTS.length - 1)) % VARIANTS.length];
-            ctx.settings.set('protoVariant', next.id);
-            mount();
-        };
-        document.addEventListener('keydown', onKey);
-        ctx.events.on('conversation.changed', () => { watch(); placeInsertSoon(); });
-        ctx.events.on('ui.formFactorChanged', () => { if (mounted) mount(); placeSwitcher(); });
-        ctx.events.on('extensions.ready', watch);
-        watch();
-        paintSwitcher();
+
+        // ---------------- settings ----------------
+        ctx.ui.addSettingsSection((el) => {
+            const place = ctx.settings.get('placement') || 'at_depth';
+            el.innerHTML = `
+                <div class="settings-row">
+                    <label>Connection for texting</label>
+                    <select class="cl-select-fluid" data-hs-profile><option value="">The one the chat uses</option></select>
+                    <span class="settings-hint cl-hidden" data-hs-profile-gone>The connection picked here was deleted, so the one the chat uses runs instead.</span>
+                </div>
+                <div class="settings-row">
+                    <label>Where the phone goes in the roleplay's prompt</label>
+                    <select class="cl-select-fluid" data-hs-place>
+                        <option value="at_depth">Inside the conversation</option>
+                        <option value="pre_history">Before the conversation</option>
+                        <option value="post_history">After the conversation</option>
+                        <option value="none">Only where a preset writes {{phone}} and {{phone_rules}}</option>
+                    </select>
+                    <span class="settings-hint">{{phone}} is the clock and the recent texts; {{phone_rules}} tells the model how to send a text.</span>
+                </div>
+                <div class="settings-row" data-hs-depth-row>
+                    <label>Messages back from the newest</label>
+                    <input type="number" min="0" max="20" step="1" data-hs-num="depth" value="${esc(ctx.settings.get('depth'))}">
+                </div>
+                <div class="settings-row">
+                    <label>Recent texts the roleplay sees</label>
+                    <input type="number" min="0" max="40" step="1" data-hs-num="recent" value="${esc(ctx.settings.get('recent'))}">
+                </div>
+                <div class="settings-row">
+                    <label><input type="checkbox" class="cl-switch-input" data-hs-rules ${ctx.settings.get('rules') === false ? '' : 'checked'}><span class="cl-switch" aria-hidden="true"></span> Tell the model how to send a text</label>
+                    <span class="settings-hint">Off when your preset already does.</span>
+                </div>`;
+            const placeSel = el.querySelector('[data-hs-place]');
+            const depthRow = el.querySelector('[data-hs-depth-row]');
+            placeSel.value = place;
+            depthRow.hidden = place !== 'at_depth';
+            placeSel.addEventListener('change', () => { ctx.settings.set('placement', placeSel.value); depthRow.hidden = placeSel.value !== 'at_depth'; });
+            CoreAPI.initCustomSelect?.(placeSel);
+            for (const input of el.querySelectorAll('[data-hs-num]')) {
+                input.addEventListener('change', () => {
+                    const v = Math.max(Number(input.min), Math.min(Number(input.max), Math.round(Number(input.value) || 0)));
+                    input.value = String(v);
+                    ctx.settings.set(input.dataset.hsNum, v);
+                });
+            }
+            el.querySelector('[data-hs-rules]').addEventListener('change', (e) => ctx.settings.set('rules', e.target.checked));
+            const prof = el.querySelector('[data-hs-profile]');
+            void ctx.ui.connectionSelect(prof).then(({ gone }) => { el.querySelector('[data-hs-profile-gone]').classList.toggle('cl-hidden', !gone); CoreAPI.initCustomSelect?.(prof); });
+        });
 
         teardown = [
             () => mounted?.destroy?.(),
-            () => sw.remove(),
-            () => io?.disconnect(),
-            () => document.removeEventListener('keydown', onKey),
             () => document.querySelectorAll('.hs-insert').forEach(n => n.remove()),
-            () => { delete document.documentElement.dataset.hsVariant; },
         ];
     },
     dispose() {

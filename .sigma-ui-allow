@@ -1,3 +1,5 @@
 # layout-only classes styled by their parent rules
-hs-timeline
 hs-list
+hs-people
+hs-clock
+hs-thread

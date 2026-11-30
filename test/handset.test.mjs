@@ -1,38 +1,173 @@
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createStore, hueOf, initials, fmtTime } from '../client/core/stub.js';
+import {
+    splitTags, buildView, normalizeSlot, parseReply, storyNow, phoneSnapshot, addText, markRead, slug, isUser,
+} from '../client/core/phone-core.js';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SIGMA_DIR = process.env.SIGMA_DIR || 'D:/ProjectSigma-main';
 
+// ---------------- the core, DOM-free ----------------
 test('lintExtension finds nothing', async () => {
     const { lintExtension } = await import(pathToFileURL(path.join(SIGMA_DIR, 'tools/extension-kit/lint.mjs')).href);
     assert.deepEqual(lintExtension(DIR), []);
 });
 
-test('stub store: send adds the line, a canned reply follows, unread clears on read', async () => {
-    const s = createStore();
-    const before = s.conv('kiri').messages.length;
-    const events = [];
-    s.subscribe(e => events.push(e.type));
-    s.send('kiri', '  hi  ');
-    assert.equal(s.conv('kiri').messages.at(-1).text, 'hi');
-    await new Promise(r => setTimeout(r, 2300));
-    assert.equal(s.conv('kiri').messages.length, before + 2);
-    assert.deepEqual(events, ['sent', 'typing', 'received']);
-    assert.ok(s.totalUnread() > 0);
-    s.markRead('gc');
-    assert.equal(s.conv('gc').unread, 0);
-    s.simulateIncoming();
-    assert.equal(s.conv('gc').unread, 1);
+test('splitTags: prose and texts in order, attributes either quote, empty texts dropped', () => {
+    const parts = splitTags('She looks down. <phone from="Kirishima" to=\'{{user}}\'>on my way</phone> Then <PHONE chat="Class 3-A" from="Kaminari">who told him</PHONE><phone from="x"> </phone>');
+    assert.deepEqual(parts.map(p => p.type), ['text', 'phone', 'text', 'phone']);
+    assert.equal(parts[1].from, 'Kirishima');
+    assert.equal(parts[1].to, '{{user}}');
+    assert.equal(parts[3].chat, 'Class 3-A');
+    assert.equal(parts[3].text, 'who told him');
 });
 
-test('helpers', () => {
-    assert.equal(fmtTime({ h: 20, m: 5 }), '8:05 PM');
-    assert.equal(fmtTime({ h: 0, m: 0 }), '12:00 AM');
-    assert.equal(initials('+81 90-4417-2209'), '89');
-    assert.equal(initials('Eijiro Kirishima'), 'EK');
-    assert.equal(hueOf('kiri'), hueOf('kiri'));
+test('buildView: story texts come from the history, so a swipe or delete leaves nothing behind', () => {
+    const slot = normalizeSlot({});
+    const names = { charName: 'Mina Ashido', userName: 'Izzy', charId: 'c1', nowMs: Date.UTC(2026, 3, 12, 20, 0) };
+    const history = [
+        { id: 1, seq: 0, text: 'hi', realMs: names.nowMs - 60000 },
+        { id: 2, seq: 1, text: '<phone from="Kirishima" to="Izzy">omw</phone><phone from="Izzy" to="Kirishima">hurry</phone><phone chat="Class 3-A" from="Kaminari">BRO</phone>', realMs: names.nowMs },
+    ];
+    const v = buildView(slot, history, names);
+    const dm = v.conversations.find(c => c.id === 'dm:kirishima');
+    assert.deepEqual(dm.texts.map(t => [t.from, t.text]), [['kirishima', 'omw'], ['me', 'hurry']]);
+    assert.ok(v.conversations.some(c => c.id === 'gc:class-3-a' && c.group));
+    assert.ok(v.contacts.some(c => c.name === 'Mina Ashido' && c.origin === 'card'));
+    assert.ok(v.contacts.some(c => c.name === 'Kaminari' && c.origin === 'story'));
+    assert.equal(dm.unread, 0, 'a text the story showed is already read');
+    // the reply swiped away: its texts go with it
+    const v2 = buildView(slot, history.slice(0, 1), names);
+    assert.equal(v2.conversations.length, 0);
+});
+
+test('phone texts: unread until read, the snapshot lists them oldest first', () => {
+    const slot = normalizeSlot({ conversations: [{ id: 'dm:kirishima', title: 'Kirishima', members: ['kirishima'] }], contacts: [{ name: 'Kirishima' }] });
+    addText(slot, { conv: 'dm:kirishima', from: 'me', text: 'where are you', at: 1000 });
+    addText(slot, { conv: 'dm:kirishima', from: 'kirishima', text: 'stairs', at: 2000 });
+    const names = { charName: 'Mina', userName: 'Izzy', nowMs: 5000 };
+    let v = buildView(slot, [], names);
+    assert.equal(v.conversations[0].unread, 1);
+    assert.equal(markRead(slot, 'dm:kirishima'), true);
+    v = buildView(slot, [], names);
+    assert.equal(v.conversations[0].unread, 0);
+    const snap = phoneSnapshot(v, { userName: 'Izzy' });
+    assert.match(snap, /Izzy to Kirishima: where are you\n- \[.*\] Kirishima: stairs/);
+});
+
+test('the clock: real time plus skips, story time running live from where it was set', () => {
+    assert.equal(storyNow({ mode: 'real', skipMs: 60000 }, 1000), 61000);
+    const set = Date.parse('2026-04-12T20:00:00Z');
+    const c = { mode: 'story', story: new Date(set).toISOString(), setAt: 10_000, skipMs: 0 };
+    assert.equal(storyNow(c, 70_000), set + 60_000);
+    assert.equal(storyNow({ ...c, skipMs: 3600e3 }, 10_000), set + 3600e3);
+});
+
+test('changing the clock never moves texts already sent, and a thread keeps its written order', async () => {
+    const { changeClock } = await import('../client/core/phone-core.js');
+    const slot = normalizeSlot({});
+    const names = { charName: 'Mina', userName: 'Izzy', nowMs: 2_000_000 };
+    const history = [{ id: 1, seq: 0, text: '<phone from="Kirishima">first</phone>', realMs: 1_000_000 }];
+    const before = buildView(slot, history, names).conversations[0].texts[0].at;
+    // the story set back to an April evening, then an hour skipped, after that text
+    slot.clock = changeClock(slot.clock, { mode: 'story', at: Date.parse('2026-04-12T20:00:00Z') }, 1_500_000);
+    slot.clock = changeClock(slot.clock, { skipMs: 3600e3 }, 1_600_000);
+    addText(slot, { conv: 'dm:kirishima', from: 'me', text: 'second', at: storyNow(slot.clock, 1_700_000), real: 1_700_000 });
+    const v = buildView(slot, history, names);
+    const texts = v.conversations[0].texts;
+    assert.equal(texts[0].at, before, 'the old text kept its time');
+    assert.deepEqual(texts.map(t => t.text), ['first', 'second'], 'written order, though the story clock went back');
+    assert.equal(storyNow(slot.clock, 1_700_000), Date.parse('2026-04-12T20:00:00Z') + 200_000 + 3600e3);
+});
+
+test('parseReply: plain lines for one person, named lines for a group, quotes and bullets trimmed', () => {
+    assert.deepEqual(parseReply('"omw!!"\nalmost there', { members: [{ id: 'k', name: 'Kirishima' }], fallbackFrom: 'k' }), [{ from: 'k', text: 'omw!!' }, { from: 'k', text: 'almost there' }]);
+    const members = [{ id: 'denki', name: 'Denki Kaminari' }, { id: 'izuku', name: 'Izuku Midoriya' }];
+    assert.deepEqual(parseReply('- Denki: lmao\n**Izuku**: Technically\nyes', { group: true, members, fallbackFrom: 'denki' }),
+        [{ from: 'denki', text: 'lmao' }, { from: 'izuku', text: 'Technically' }, { from: 'izuku', text: 'yes' }]);
+    assert.equal(slug('Class 3-A (Do NOT add)'), 'class-3-a-do-not-add');
+    assert.ok(isUser('{{user}}', 'Izzy') && isUser('izzy', 'Izzy') && !isUser('Kirishima', 'Izzy'));
+});
+
+// ---------------- the server half, in a throwaway Sigma with a mock model ----------------
+let sigma; let s; let mock; let chatId; let lastAsk = null; let answer = 'omw!!\nalmost there';
+before(async () => {
+    mock = http.createServer(async (req, res) => {
+        let body = '';
+        for await (const c of req) body += c;
+        if (req.url.includes('/models')) { res.end(JSON.stringify({ data: [{ id: 'mock' }] })); return; }
+        lastAsk = JSON.parse(body || '{}');
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }] }));
+    });
+    await new Promise(r => mock.listen(0, '127.0.0.1', r));
+    const { startSigma } = await import(pathToFileURL(path.join(SIGMA_DIR, 'tools/extension-kit/index.mjs')).href);
+    sigma = await startSigma({ extensions: [DIR], prefix: 'handset-test' });
+    s = sigma.session;
+    await s.enable('handset', true);
+    await s.api('/llm/profiles', 'POST', { name: 'Mock', kind: 'openai', baseUrl: `http://127.0.0.1:${mock.address().port}/v1`, apiKey: 'x', model: 'mock' });
+    const char = await s.importCard({ name: 'Mina Ashido', description: 'A bubbly classmate who loves gossip.', first_mes: 'hi' });
+    const chat = await s.api(`/characters/${char.id}/chats`, 'POST', { name: 'Phone test' });
+    chatId = chat.body.id || chat.body.chat?.id;
+    await s.api(`/chats/${chatId}/messages`, 'PUT', { messages: [
+        { name: 'Mina Ashido', is_user: false, mes: 'Her phone buzzes. <phone from="Kirishima" to="{{user}}">he knows about the cake</phone>', send_date: new Date().toISOString() },
+    ] });
+});
+after(async () => {
+    mock?.close();
+    try { await sigma?.close(); } catch { /* temp home on Windows */ }
+});
+
+test('server: the view reads story texts, a text gets an answer from the model, and the slot keeps both', async () => {
+    const ext = s.ext('handset');
+    let v = await ext(`/chats/${chatId}`);
+    assert.equal(v.status, 200, JSON.stringify(v.body));
+    const kiri = v.body.conversations.find(c => c.id === 'dm:kirishima');
+    assert.ok(kiri, 'the tag made a conversation');
+    v = await ext(`/chats/${chatId}/send`, 'POST', { conv: 'dm:kirishima', text: 'who told him??' });
+    assert.equal(v.status, 200);
+    v = await ext(`/chats/${chatId}/reply`, 'POST', { conv: 'dm:kirishima' });
+    assert.equal(v.status, 200, JSON.stringify(v.body));
+    const texts = v.body.conversations.find(c => c.id === 'dm:kirishima').texts.map(t => [t.from, t.text]);
+    assert.deepEqual(texts.slice(-3), [['me', 'who told him??'], ['kirishima', 'omw!!'], ['kirishima', 'almost there']]);
+    assert.match(lastAsk.messages[0].content, /Kirishima's next text messages/);
+    assert.match(lastAsk.messages[0].content, /\[text: he knows about the cake\]/);
+    assert.equal(v.body.conversations.find(c => c.id === 'dm:kirishima').unread, 2);
+    await ext(`/chats/${chatId}/read`, 'POST', { conv: 'dm:kirishima' });
+    v = await ext(`/chats/${chatId}`);
+    assert.equal(v.body.conversations.find(c => c.id === 'dm:kirishima').unread, 0);
+});
+
+test('server: a group, the clock, and the phone in the roleplay prompt', async () => {
+    const ext = s.ext('handset');
+    let v = await ext(`/chats/${chatId}/conversations`, 'POST', { names: ['Denki Kaminari', 'Izuku Midoriya'], title: 'Class 3-A' });
+    assert.equal(v.status, 200, JSON.stringify(v.body));
+    assert.equal(v.body.conv, 'gc:class-3-a');
+    answer = 'Denki: lmao\nIzuku: Technically the timestamps support it.';
+    await ext(`/chats/${chatId}/send`, 'POST', { conv: 'gc:class-3-a', text: 'act natural' });
+    v = await ext(`/chats/${chatId}/reply`, 'POST', { conv: 'gc:class-3-a' });
+    const g = v.body.conversations.find(c => c.id === 'gc:class-3-a');
+    assert.deepEqual(g.texts.slice(-2).map(t => t.from), ['denki-kaminari', 'izuku-midoriya']);
+    v = await ext(`/chats/${chatId}/clock`, 'POST', { mode: 'story', story: '2026-04-12T20:00:00Z' });
+    assert.equal(v.body.clock.mode, 'story');
+    v = await ext(`/chats/${chatId}/clock`, 'POST', { skipMinutes: 60 });
+    assert.ok(Math.abs(v.body.now - Date.parse('2026-04-12T21:00:00Z')) < 60000);
+    const bad = await ext(`/chats/${chatId}/clock`, 'POST', { mode: 'story', story: 'not a date' });
+    assert.equal(bad.status, 400);
+    const prompt = await s.api(`/chats/${chatId}/prompt`);
+    const all = JSON.stringify(prompt.body);
+    assert.match(all, /<phone_state>/);
+    assert.match(all, /Phone clock: Sunday, Apr 12/);
+    assert.match(all, /Izuku Midoriya in Class 3-A: Technically/);
+    assert.match(all, /<phone from=\\"Name\\"/);
+});
+
+test('server: refusals name the problem', async () => {
+    const ext = s.ext('handset');
+    assert.equal((await ext(`/chats/${chatId}/send`, 'POST', { conv: 'dm:nobody', text: 'hi' })).status, 404);
+    assert.equal((await ext(`/chats/${chatId}/send`, 'POST', { conv: 'dm:kirishima' })).status, 400);
+    assert.equal((await ext('/chats/nope/send', 'POST', { conv: 'x', text: 'y' })).status, 404);
 });

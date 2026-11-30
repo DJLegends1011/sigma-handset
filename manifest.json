@@ -1,12 +1,13 @@
 {
     "id": "handset",
-    "name": "Handset (prototype)",
-    "version": "0.0.2",
+    "name": "Handset",
+    "version": "0.1.0",
     "author": "DJLegends",
-    "description": "PROTOTYPE: an in-world phone for roleplay. A floating handset with a home screen, messages, people and a timeline, opened from a draggable launcher, plus a phone card inside the newest reply. Stub texts only: no model is called and nothing is stored.",
+    "description": "An in-world phone for roleplay. Text the people in your story from a floating handset, and they answer through your own model; characters text you back inside their replies, shown as a phone card. The roleplay knows the phone's clock (real or story time, live) and its recent texts.",
     "requires": { "api": "2.11" },
     "defaultOff": true,
-        "client": "client/index.js",
+    "client": "client/index.js",
     "style": "client/style.css",
-    "settings": { "protoVariant": "handset" }
+    "server": "server/index.js",
+    "settings": { "profileId": "", "placement": "at_depth", "depth": 1, "recent": 8, "rules": true, "launcher": null }
 }

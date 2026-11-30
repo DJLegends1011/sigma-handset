@@ -1,19 +1,21 @@
-# Handset (prototype)
+# Handset
 
-PROTOTYPE. An in-world phone for roleplay chats in Project Σ, in the spirit of Lumiverse's Pocket, built on Sigma's own extension doors.
+An in-world phone for roleplay chats in Project Σ, in the spirit of Lumiverse's Pocket, built on Sigma's own extension doors.
 
-**Round 1 verdict (2026-11-29):** the floating handset (B) wins. The chat-window messenger (A) and the dock (C) were dropped; they're kept at commit `5bfa17d`.
+- **A floating phone** over the open conversation: a round launcher (drag it anywhere; it remembers where, on desktop and phone separately) opens a handset you can drag by its frame. On a phone it goes full screen.
+- **Texting through your own model.** Text anyone in the story, or start a group. They answer in their own texting voice, from their card (the chat's character) or what the story showed of them, with the recent roleplay as context. Pick the connection in Settings > Extensions > Handset (default: the chat's own).
+- **Characters text you from the story.** The roleplay writes `<phone from="Kirishima" to="{{user}}">on my way</phone>` (or `chat="Class 3-A"` for a group) inside its reply; the reply shows it as a phone card, and the text lands in the phone. Because these texts live in the reply itself, a swipe, edit, delete or branch never leaves a stale text behind.
+- **The roleplay knows the phone**: the clock and the recent texts, plus how to send a text, go into the prompt (inside the conversation by default). Or set placement to "Only where a preset writes" and place `{{phone}}` and `{{phone_rules}}` yourself.
+- **A live clock**: real time (your device), or story time that you set and that runs on live from there. Timeskips in the Clock app. Changing the clock never moves texts already sent.
 
-Switch it on in Settings > Extensions and open any chat:
+Each chat keeps its own phone (in the chat's own data), so it travels with branches and exports.
 
-- A round **launcher** sits over the conversation, with an unread badge that shakes when a text comes in. Drag it anywhere; tap it to open the phone.
-- The **phone** floats beside the chat (drag it by its frame) and goes full screen on a phone. Home screen: the story's clock and weather, apps, and a dock with Messages, People and Timeline.
-- A **phone card** inside the newest reply shows the latest texts, the way they would appear in the story; tap it to open that thread.
-- The bar at the top (above the composer on a phone) has **Text**, which fakes an incoming message.
+## Not yet
 
-Stub data only: no model is called, nothing is stored, texting gets canned replies. "Continue to arrival" and "Reference in roleplay" show what they would do.
+- Handing the scene back to the roleplay when someone arrives ("Continue to arrival") waits on a Sigma feature request (a reply command without a user message).
+- Reference a phone conversation in the roleplay, notes, trackers, social apps, camera, voice; home-screen widgets, wallpaper from the card, a notification banner.
 
-## Next steps
+## Development
 
-- Pick a placement (or a mix), then build it for real: server half (stored phone state, `{{phone}}` macros, `<phone>` tags parsed in `reply.final`), real replies through `ctx.llm`, the story clock.
-- Handing the scene back to the roleplay waits on a Reaper request (a reply command without a user message).
+- `node --test test/handset.test.mjs` (boots a throwaway Sigma with a mock model; `SIGMA_DIR` defaults to `D:/ProjectSigma-main`).
+- The look came from a prototype round on `prototype/ui-variants` (verdict: the floating handset).
