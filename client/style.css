@@ -1,5 +1,5 @@
-/* Handset, PROTOTYPE round 1. Frames are Σ's own (chat window, sheet tokens, cl-seg, cl-btn);
-   the phone's personality lives inside .hs-phone only. Colours are Σ tokens; contact tints are
+/* Handset, PROTOTYPE. The launcher and the bars around the phone wear Σ's sheet tokens; the phone's
+   personality lives inside the device only. Colours are Σ tokens; contact tints are
    six fixed hues in oklch (--hs-hue), so a group's senders stay apart without a rainbow. */
 
 .hs-phone {
@@ -23,15 +23,7 @@
 .hs-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .hs-screen { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--cl-ghost-mid) transparent; }
 
-/* ---- the story's clock and weather ---- */
-.hs-strip {
-    display: flex; justify-content: space-between; gap: var(--space-sm);
-    padding: var(--space-xs) var(--space-md);
-    font-size: var(--font-xs); color: var(--text-secondary);
-    border-bottom: 1px solid var(--hs-line);
-    font-variant-numeric: tabular-nums;
-}
-.hs-strip i { margin-right: 4px; opacity: 0.8; }
+/* ---- status bar ---- */
 .hs-statusbar {
     display: flex; justify-content: space-between; align-items: center;
     padding: 10px 22px 4px; font-size: 13px; font-weight: 600; letter-spacing: 0.01em;
@@ -85,7 +77,6 @@
     background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
 .hs-row:hover { background: var(--hs-row-hover); }
-.hs-row.is-active { background: rgba(var(--accent-rgb), 0.12); }
 .hs-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .hs-row-top, .hs-row-bottom { display: flex; align-items: center; gap: var(--space-sm); min-width: 0; }
 .hs-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
@@ -175,22 +166,9 @@
 .hs-event.is-live .hs-event-at { color: var(--accent); }
 .hs-event-title { font-weight: 550; }
 .hs-event-who { font-size: var(--font-sm); color: var(--text-secondary); }
-.hs-soon, .hs-pick { justify-content: center; }
+.hs-soon { justify-content: center; }
 
-/* ---- A: tab bar (inside a Σ chat window) ---- */
-.hs-host { height: 100%; min-height: 0; }
-.hs-host-window { margin: calc(-1 * var(--space-md)); height: calc(100% + 2 * var(--space-md)); }
-.hs-tabs { display: flex; border-top: 1px solid var(--hs-line); padding: 4px 4px max(4px, env(safe-area-inset-bottom)); }
-.hs-tab {
-    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 4px;
-    border: 0; border-radius: var(--radius-md); background: transparent; color: var(--text-muted); font: inherit; font-size: 11px; cursor: pointer;
-}
-.hs-tab-icon { position: relative; font-size: 17px; }
-.hs-tab-icon .hs-unread { position: absolute; top: -6px; left: 12px; height: 16px; min-width: 16px; font-size: 10px; }
-.hs-tab.is-on { color: var(--accent); }
-.hs-tab:hover { color: var(--text-primary); }
-
-/* ---- B: the handset ---- */
+/* ---- the handset ---- */
 .hs-launcher {
     position: absolute; right: 28px; bottom: 120px; z-index: 30;
     display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%;
@@ -205,8 +183,9 @@
 .hs-launcher.is-buzz { animation: hs-buzz 0.5s var(--ease-standard); }
 @keyframes hs-buzz { 0%, 100% { transform: none; } 20% { transform: rotate(-12deg); } 40% { transform: rotate(10deg); } 60% { transform: rotate(-6deg); } 80% { transform: rotate(3deg); } }
 .hs-device {
-    position: absolute; right: 96px; bottom: 24px; z-index: 31;
-    width: 330px; height: min(680px, calc(100% - 48px)); cursor: grab; touch-action: none;
+    /* clear of the composer: the phone floats over the transcript, never over Send */
+    position: absolute; right: 96px; bottom: 72px; z-index: 31;
+    width: 330px; height: min(660px, calc(100% - 96px)); cursor: grab; touch-action: none;
     opacity: 0; transform: translateY(16px) scale(0.97); transform-origin: bottom right;
     transition: opacity var(--dur-base) var(--ease-standard), transform var(--dur-base) var(--ease-standard);
 }
@@ -252,61 +231,6 @@
 .hs-app.is-soon { opacity: 0.45; }
 .hs-home-ind { display: grid; place-items: center; height: 22px; border: 0; background: transparent; cursor: pointer; }
 .hs-home-ind span { width: 120px; height: 5px; border-radius: 3px; background: var(--text-primary); opacity: 0.75; }
-
-/* ---- C: dock ---- */
-#chatsConversation.hs-docked { padding-right: 372px; transition: padding var(--dur-base) var(--ease-standard); }
-#chatsConversation.hs-docked.hs-docked-rail { padding-right: 60px; }
-.hs-dock {
-    position: absolute; top: 12px; right: 12px; bottom: 12px; z-index: 5; width: 348px;
-    display: flex; flex-direction: column; min-height: 0; overflow: hidden;
-    border: 1px solid var(--cl-elev-hairline); border-radius: var(--radius-xl); background: var(--cl-sheet-bg);
-    backdrop-filter: blur(var(--cl-blur-panel)) saturate(var(--cl-sheet-saturate));
-    box-shadow: var(--cl-elev-shadow), inset 0 1px 0 var(--cl-sheet-highlight);
-    font-family: 'InterVariable', system-ui, -apple-system, 'Segoe UI', sans-serif;
-    transition: width var(--dur-base) var(--ease-standard);
-}
-.hs-dock-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px var(--space-md); }
-.hs-dock-title { font-weight: 650; display: flex; align-items: center; gap: var(--space-sm); }
-.hs-dock-title i { color: var(--accent); }
-.hs-dock-body { flex: 1; min-height: 0; }
-.hs-seg-wrap { padding: var(--space-sm) var(--space-sm) var(--space-xs); }
-.hs-seg { width: 100%; }
-.hs-seg .cl-seg-btn { flex: 1; padding: 6px 8px; font-size: var(--font-sm); }
-.hs-dock-rail { display: none; }
-.hs-dock.is-collapsed { width: 44px; }
-.hs-dock.is-collapsed > :not(.hs-dock-rail) { display: none; }
-.hs-dock.is-collapsed .hs-dock-rail {
-    display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 14px; height: 100%;
-    border: 0; background: transparent; color: var(--text-secondary); font-size: 18px; cursor: pointer;
-}
-.hs-rail-badge:empty { display: none; }
-.hs-rail-badge { padding: 1px 6px; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); font-size: 11px; font-weight: 700; }
-.hs-split { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); flex: 1; min-height: 0; }
-.hs-split > .hs-list { border-right: 1px solid var(--hs-line); }
-
-/* the phone sheet (C on a phone) */
-.hs-peek {
-    display: flex; align-items: center; gap: var(--space-sm); width: 100%; min-width: 0; margin: 0 0 var(--space-xs);
-    padding: 8px var(--space-md); border: 1px solid var(--glass-border); border-radius: var(--radius-2xl);
-    background: var(--cl-shade-40); color: var(--text-primary); font-family: 'InterVariable', system-ui, sans-serif; font-size: var(--font-sm); text-align: left; cursor: pointer;
-}
-.hs-peek > i:first-child { color: var(--accent); }
-.hs-peek-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
-.hs-peek-text b { color: var(--text-primary); font-weight: 650; margin-right: 4px; }
-.hs-peek > i:last-child { color: var(--text-muted); font-size: 11px; }
-.hs-sheet { position: fixed; inset: 0; z-index: 1200; }
-.hs-sheet-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45); opacity: 0; transition: opacity var(--dur-base) var(--ease-standard); }
-.hs-sheet-panel {
-    position: absolute; left: 0; right: 0; bottom: 0; height: 88%; display: flex; flex-direction: column;
-    border-radius: 18px 18px 0 0; background: var(--bg-secondary); border-top: 1px solid var(--glass-border);
-    transform: translateY(100%); transition: transform var(--dur-slow) var(--ease-standard);
-    padding-bottom: env(safe-area-inset-bottom);
-}
-.hs-sheet.is-in .hs-sheet-scrim { opacity: 1; }
-.hs-sheet.is-in .hs-sheet-panel { transform: none; }
-.hs-sheet-grab { display: grid; place-items: center; height: 22px; border: 0; background: transparent; cursor: pointer; }
-.hs-sheet-grab span { width: 40px; height: 4px; border-radius: 2px; background: var(--text-muted); }
-.hs-sheet-body { flex: 1; min-height: 0; }
 
 /* ---- the phone card inside a reply ---- */
 .hs-insert {
@@ -360,6 +284,6 @@ html.cl-mobile .hs-device-screen { border-radius: 0; padding-top: env(safe-area-
 html.cl-mobile .hs-device-close { top: calc(8px + env(safe-area-inset-top)); right: 10px; }
 
 @media (prefers-reduced-motion: reduce) {
-    .hs-device, .hs-sheet-panel, .hs-sheet-scrim, .hs-insert, .hs-launcher, .hs-dock { transition: none; animation: none; }
+    .hs-device, .hs-insert, .hs-launcher { transition: none; animation: none; }
     .hs-bubble.is-typing i, .hs-launcher.is-buzz { animation: none; }
 }

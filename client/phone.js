@@ -1,8 +1,6 @@
-// PROTOTYPE: the phone's screens, drawn into any root in one of three navigation models.
-//   tabs  (A, Window):  status strip, the screen, a tab bar (Messages / People / Timeline)
-//   home  (B, Handset): status bar, a home screen of apps, each app full-screen, a home indicator
-//   dock  (C, Dock):    status strip, a Σ segmented control, list and thread side by side when wide
-// The frame around it (window, device, dock) is the caller's; this is only the screen.
+// PROTOTYPE: the phone's screens: a status bar, a home screen of apps, each app full-screen, a home
+// indicator. The device frame around it is the caller's; this is only the screen.
+// (Round 1 also had a tab-bar messenger and a docked split view; dropped, see 5bfa17d.)
 import { fmtTime, DAY_NAMES, hueOf, initials } from './core/stub.js';
 
 const APPS = [
@@ -15,10 +13,10 @@ const APPS = [
     { id: 'trackers', label: 'Trackers', icon: 'fa-gauge-simple', soon: true },
 ];
 
-export function createPhone(root, { mode, store, esc, onReference }) {
-    const S = { screen: mode === 'home' ? 'home' : 'messages', thread: null, draft: new Map() };
+export function createPhone(root, { store, esc, onReference }) {
+    const S = { screen: 'home', thread: null, draft: new Map() };
     const el = document.createElement('div');
-    el.className = `hs-phone hs-mode-${mode}`;
+    el.className = 'hs-phone hs-mode-home';
     root.innerHTML = '';
     root.appendChild(el);
 
@@ -30,16 +28,10 @@ export function createPhone(root, { mode, store, esc, onReference }) {
         ? `<span class="hs-ava is-group" style="--hs-hue:${hueOf(c.id)}" aria-hidden="true"><i class="fa-solid fa-user-group"></i></span>`
         : avatar(c.members[0]);
 
-    const statusStrip = () => {
-        const { clock, weather } = store.data;
-        if (mode === 'home') {
-            return `<div class="hs-statusbar"><span class="hs-sb-time">${esc(clock.time.replace(' PM', '').replace(' AM', ''))}</span>
-                <span class="hs-sb-icons"><i class="fa-solid fa-signal"></i><i class="fa-solid fa-wifi"></i><i class="fa-solid fa-battery-three-quarters"></i></span></div>`;
-        }
-        return `<div class="hs-strip" title="The story's clock and weather">
-            <span class="hs-strip-time"><i class="fa-regular fa-clock"></i> ${esc(clock.day)}, ${esc(clock.time)}</span>
-            <span class="hs-strip-weather"><i class="fa-solid ${esc(weather.icon)}"></i> ${esc(weather.label)} ${esc(weather.temp)}</span>
-        </div>`;
+    const statusBar = () => {
+        const { clock } = store.data;
+        return `<div class="hs-statusbar"><span>${esc(clock.time.replace(/ [AP]M$/, ''))}</span>
+            <span class="hs-sb-icons"><i class="fa-solid fa-signal"></i><i class="fa-solid fa-wifi"></i><i class="fa-solid fa-battery-three-quarters"></i></span></div>`;
     };
 
     // ---- screens ----
@@ -50,8 +42,7 @@ export function createPhone(root, { mode, store, esc, onReference }) {
             const who = last.from === 'me' ? 'You: ' : (c.group ? `${store.contact(last.from).short}: ` : '');
             const preview = last.kind === 'voice' ? `${who}Voice message (${last.len})` : last.kind === 'photo' ? `${who}Photo` : `${who}${last.text}`;
             const typing = store.typing(c.id);
-            const active = S.thread === c.id ? ' is-active' : '';
-            return `<button type="button" class="hs-row${c.unread ? ' is-unread' : ''}${active}" data-hs-open="${esc(c.id)}">
+                        return `<button type="button" class="hs-row${c.unread ? ' is-unread' : ''}" data-hs-open="${esc(c.id)}">
                 ${convAvatar(c)}
                 <span class="hs-row-main">
                     <span class="hs-row-top"><span class="hs-row-name">${esc(c.title)}</span><span class="hs-row-time">${esc(fmtTime(last.at))}</span></span>
@@ -61,7 +52,7 @@ export function createPhone(root, { mode, store, esc, onReference }) {
             </button>`;
         }).join('');
         return `<div class="hs-screen hs-list">
-            ${mode !== 'dock' ? `<div class="hs-title-row"><h3 class="hs-title">Messages</h3><button type="button" class="hs-icon-btn" title="New message" aria-label="New message"><i class="fa-solid fa-pen-to-square"></i></button></div>` : ''}
+            <div class="hs-title-row"><h3 class="hs-title">Messages</h3><button type="button" class="hs-icon-btn" title="New message" aria-label="New message"><i class="fa-solid fa-pen-to-square"></i></button></div>
             ${next ? `<button type="button" class="hs-plan" data-hs-go="timeline"><i class="fa-solid fa-calendar-day"></i><span><b>${esc(next.at)}</b> ${esc(next.title)}</span><i class="fa-solid fa-chevron-right"></i></button>` : ''}
             <div class="hs-rows" role="list">${rows}</div>
         </div>`;
@@ -95,7 +86,7 @@ export function createPhone(root, { mode, store, esc, onReference }) {
         const typing = store.typing(c.id);
         return `<div class="hs-screen hs-thread" data-hs-thread="${esc(c.id)}">
             <div class="hs-thread-head">
-                ${mode === 'dock' && wide() ? '' : `<button type="button" class="hs-icon-btn" data-hs-back title="Back" aria-label="Back"><i class="fa-solid fa-chevron-left"></i></button>`}
+                <button type="button" class="hs-icon-btn" data-hs-back title="Back" aria-label="Back"><i class="fa-solid fa-chevron-left"></i></button>
                 ${convAvatar(c)}
                 <span class="hs-thread-names"><span class="hs-thread-name">${esc(c.title)}</span><span class="hs-thread-sub">${esc(sub)}</span></span>
                 <button type="button" class="hs-icon-btn" data-hs-ref title="Reference this conversation in the roleplay" aria-label="Reference in roleplay"><i class="fa-solid fa-quote-right"></i></button>
@@ -116,7 +107,7 @@ export function createPhone(root, { mode, store, esc, onReference }) {
 
     const peopleScreen = () => {
         const groups = [['here', 'Here with you'], ['arriving', 'On the way'], ['remote', 'Contacts']];
-        return `<div class="hs-screen hs-people">${mode !== 'dock' ? '<div class="hs-title-row"><h3 class="hs-title">People</h3></div>' : ''}
+        return `<div class="hs-screen hs-people"><div class="hs-title-row"><h3 class="hs-title">People</h3></div>
             ${groups.map(([p, label]) => {
                 const list = store.data.contacts.filter(c => c.presence === p);
                 if (!list.length) return '';
@@ -126,7 +117,7 @@ export function createPhone(root, { mode, store, esc, onReference }) {
             }).join('')}</div>`;
     };
 
-    const timelineScreen = () => `<div class="hs-screen hs-timeline">${mode !== 'dock' ? '<div class="hs-title-row"><h3 class="hs-title">Timeline</h3></div>' : ''}
+    const timelineScreen = () => `<div class="hs-screen hs-timeline"><div class="hs-title-row"><h3 class="hs-title">Timeline</h3></div>
         <ol class="hs-events">${store.data.events.map(e => `<li class="hs-event is-${esc(e.state)}"><span class="hs-event-dot"></span>
             <span class="hs-event-main"><span class="hs-event-at">${esc(e.at)}${e.state === 'live' ? ' · now' : ''}</span><span class="hs-event-title">${esc(e.title)}</span><span class="hs-event-who">${esc(e.who)}</span></span></li>`).join('')}</ol></div>`;
 
@@ -145,30 +136,19 @@ export function createPhone(root, { mode, store, esc, onReference }) {
         </div>`;
     };
 
-    // ---- layout per mode ----
-    const wide = () => mode === 'dock' && el.clientWidth >= 560;
     function screenHtml() {
         if (S.screen === 'home') return homeScreen();
-        if (S.screen === 'messages') {
-            if (wide()) return `<div class="hs-split">${listScreen()}${S.thread ? threadScreen(S.thread) : '<div class="hs-screen hs-pick"><div class="cl-empty-state"><i class="fa-regular fa-comments cl-empty-state-icon"></i><p class="cl-empty-state-hint">Pick a conversation</p></div></div>'}</div>`;
-            return S.thread ? threadScreen(S.thread) : listScreen();
-        }
+        if (S.screen === 'messages') return S.thread ? threadScreen(S.thread) : listScreen();
         if (S.screen === 'people') return peopleScreen();
         if (S.screen === 'timeline') return timelineScreen();
         return soonScreen(APPS.find(a => a.id === S.screen) || APPS[0]);
     }
-    const tabBar = () => {
-        const unread = store.totalUnread();
-        return `<nav class="hs-tabs" aria-label="Phone">${APPS.slice(0, 3).map(a => `<button type="button" class="hs-tab${S.screen === a.id ? ' is-on' : ''}" data-hs-tab="${a.id}">
-            <span class="hs-tab-icon"><i class="fa-solid ${a.icon}"></i>${a.id === 'messages' && unread ? `<span class="hs-unread">${unread > 99 ? '99+' : unread}</span>` : ''}</span><span>${a.label}</span></button>`).join('')}</nav>`;
-    };
-    const seg = () => `<div class="hs-seg-wrap"><div class="cl-seg hs-seg">${APPS.slice(0, 3).map(a => `<button type="button" class="cl-seg-btn${S.screen === a.id ? ' active' : ''}" data-hs-tab="${a.id}"><i class="fa-solid ${a.icon}"></i> ${a.label}</button>`).join('')}</div></div>`;
 
     function render() {
         const scroller = el.querySelector('[data-hs-scroll]');
         const atEnd = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
         const focused = document.activeElement?.classList.contains('hs-input');
-        el.innerHTML = `${statusStrip()}${mode === 'dock' ? seg() : ''}<div class="hs-body">${screenHtml()}</div>${mode === 'tabs' ? tabBar() : ''}${mode === 'home' ? `<button type="button" class="hs-home-ind" data-hs-home aria-label="Home"><span></span></button>` : ''}`;
+        el.innerHTML = `${statusBar()}<div class="hs-body">${screenHtml()}</div><button type="button" class="hs-home-ind" data-hs-home aria-label="Home"><span></span></button>`;
         const sc = el.querySelector('[data-hs-scroll]');
         if (sc && atEnd) sc.scrollTop = sc.scrollHeight;
         if (focused) { const i = el.querySelector('.hs-input'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
@@ -187,7 +167,6 @@ export function createPhone(root, { mode, store, esc, onReference }) {
         if (t.dataset.hsOpen) return openThread(t.dataset.hsOpen);
         if (t.dataset.hsDm) { const c = store.data.conversations.find(x => !x.group && x.members[0] === t.dataset.hsDm); if (c) openThread(c.id); return; }
         if (t.hasAttribute('data-hs-back')) { S.thread = null; render(); return; }
-        if (t.dataset.hsTab) { S.screen = t.dataset.hsTab; if (S.screen !== 'messages' || !wide()) S.thread = null; render(); return; }
         if (t.dataset.hsGo) { S.screen = t.dataset.hsGo; S.thread = null; render(); return; }
         if (t.dataset.hsApp) { S.screen = t.dataset.hsApp; S.thread = null; render(); return; }
         if (t.hasAttribute('data-hs-home')) { if (S.thread) S.thread = null; else S.screen = 'home'; render(); return; }
@@ -205,15 +184,13 @@ export function createPhone(root, { mode, store, esc, onReference }) {
         store.send(S.thread, text);
     });
     const off = store.subscribe(() => render());
-    const ro = new ResizeObserver(() => { const w = wide(); if (w !== el._wide) { el._wide = w; render(); } });
-    ro.observe(el);
     render();
 
     return {
         el,
         render,
         openThread,
-        home() { S.screen = mode === 'home' ? 'home' : 'messages'; S.thread = null; render(); },
-        destroy() { off(); ro.disconnect(); el.remove(); },
+        home() { S.screen = 'home'; S.thread = null; render(); },
+        destroy() { off(); el.remove(); },
     };
 }

@@ -1,13 +1,12 @@
 {
     "id": "handset",
     "name": "Handset (prototype)",
-    "version": "0.0.1",
+    "version": "0.0.2",
     "author": "DJLegends",
-    "description": "PROTOTYPE, round 1: where an in-world phone for roleplay should live in a Sigma conversation. Three placements (a chat window, a floating handset, a dock beside the chat) on stub texts, plus a phone card inside the newest reply. No model is called and nothing is stored.",
+    "description": "PROTOTYPE: an in-world phone for roleplay. A floating handset with a home screen, messages, people and a timeline, opened from a draggable launcher, plus a phone card inside the newest reply. Stub texts only: no model is called and nothing is stored.",
     "requires": { "api": "2.11" },
     "defaultOff": true,
-    "contributes": ["chat.window"],
-    "client": "client/index.js",
+        "client": "client/index.js",
     "style": "client/style.css",
-    "settings": { "protoVariant": "window" }
+    "settings": { "protoVariant": "handset" }
 }

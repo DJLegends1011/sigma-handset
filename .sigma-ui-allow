@@ -1,5 +1,3 @@
-# JS hooks / layout-only classes styled by their parent rules
-hs-sb-time
-hs-strip-time
-hs-strip-weather
+# layout-only classes styled by their parent rules
 hs-timeline
+hs-list

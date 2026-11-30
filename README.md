@@ -1,16 +1,15 @@
 # Handset (prototype)
 
-PROTOTYPE, round 1. An in-world phone for roleplay chats in Project Σ, in the spirit of Lumiverse's Pocket, built on Sigma's own extension doors. This round answers one question: **where should the phone live in a Sigma conversation?**
+PROTOTYPE. An in-world phone for roleplay chats in Project Σ, in the spirit of Lumiverse's Pocket, built on Sigma's own extension doors.
 
-Switch it on in Settings > Extensions, open any chat, and use the floating **Handset prototype** switcher (top of the screen on desktop, above the composer on a phone; `Alt+←/→` cycles):
+**Round 1 verdict (2026-11-29):** the floating handset (B) wins. The chat-window messenger (A) and the dock (C) were dropped; they're kept at commit `5bfa17d`.
 
-| Variant | Placement | Navigation |
-|---|---|---|
-| A · Window | a Σ chat window (header button) | messenger with a tab bar: Messages / People / Timeline |
-| B · Handset | a floating, draggable device opened from a launcher | a home screen of apps, home indicator |
-| C · Dock | a pane beside the chat (collapsible); on a phone a peek bar above the composer that opens a sheet | Σ segmented control, list + thread side by side when wide |
+Switch it on in Settings > Extensions and open any chat:
 
-Every variant also draws a phone card inside the newest reply, the way texts would show in the story. **Text** in the switcher fakes an incoming message.
+- A round **launcher** sits over the conversation, with an unread badge that shakes when a text comes in. Drag it anywhere; tap it to open the phone.
+- The **phone** floats beside the chat (drag it by its frame) and goes full screen on a phone. Home screen: the story's clock and weather, apps, and a dock with Messages, People and Timeline.
+- A **phone card** inside the newest reply shows the latest texts, the way they would appear in the story; tap it to open that thread.
+- The bar at the top (above the composer on a phone) has **Text**, which fakes an incoming message.
 
 Stub data only: no model is called, nothing is stored, texting gets canned replies. "Continue to arrival" and "Reference in roleplay" show what they would do.
 
