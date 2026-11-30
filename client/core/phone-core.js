@@ -38,6 +38,63 @@ export function splitTags(text) {
 
 export const hasTags = (text) => /<phone\b/i.test(String(text ?? ''));
 
+/** The tags of a text as runs: texts with no prose between them make one run (one card). */
+export function tagRuns(text) {
+    const runs = [];
+    let cur = null;
+    for (const p of splitTags(text)) {
+        if (p.type === 'phone') { if (!cur) { cur = []; runs.push(cur); } cur.push(p); } else if (p.text.trim()) cur = null;
+    }
+    return runs;
+}
+
+const htmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const htmlEscQ = (s) => htmlEsc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+/**
+ * The app's own rendering of a reply (display regex scripts, sanitizer and scope classes already applied)
+ * with each tag's text taken out and a card's place left where its run began. The app drops the <phone>
+ * tags themselves and keeps their text, so the text is found again in the HTML's text, in order. A text
+ * the display scripts changed beyond recognition is left where it is, never guessed at.
+ * @returns {{ html: string, placed: number[] }} placed: the runs that got a card's place
+ */
+export function dressRendered(html, runs) {
+    const parts = String(html ?? '').split(/(<[^>]*>)/);
+    let at = { part: 0, idx: 0 };
+    const placed = [];
+    const findFrom = (needle) => {
+        for (let i = at.part; i < parts.length; i++) {
+            if (i % 2) continue; // a tag
+            const from = i === at.part ? at.idx : 0;
+            for (const form of [htmlEsc(needle), htmlEscQ(needle), needle]) {
+                const k = parts[i].indexOf(form, from);
+                if (k >= 0) return { part: i, idx: k, len: form.length };
+            }
+        }
+        return null;
+    };
+    runs.forEach((run, r) => {
+        let first = true;
+        for (const t of run) {
+            const hit = findFrom(t.text.trim());
+            if (!hit) continue;
+            const s = parts[hit.part];
+            const mark = first ? `<span class="hs-insert" data-hs-run="${r}"></span>` : '';
+            parts[hit.part] = s.slice(0, hit.idx) + mark + s.slice(hit.idx + hit.len);
+            if (first) placed.push(r);
+            first = false;
+            at = { part: hit.part, idx: hit.idx + mark.length };
+        }
+    });
+    // a paragraph the texts emptied goes, unless it holds a card
+    // and line breaks left beside a card (the card is a block of its own)
+    const out = parts.join('')
+        .replace(/(?:<br\s*\/?>\s*)+(<span class="hs-insert"[^>]*><\/span>)/gi, '$1')
+        .replace(/(<span class="hs-insert"[^>]*><\/span>)(?:\s*<br\s*\/?>)+/gi, '$1')
+        .replace(/<p\b[^>]*>(?:\s|<br\s*\/?>)*<\/p>/gi, '');
+    return { html: out, placed };
+}
+
 // ---------------- the clock ----------------
 // real:  the device's own clock (plus any timeskip)
 // story: the story's time, set by the reader, running on in real time from when it was set (plus timeskips)

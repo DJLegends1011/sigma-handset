@@ -234,6 +234,7 @@
 
 /* ---- the phone card inside a reply ---- */
 .hs-insert {
+    display: block; white-space: normal; text-indent: 0;
     max-width: 380px; margin: var(--space-md) 0 var(--space-xs); overflow: hidden;
     border: 1px solid var(--glass-border); border-radius: 16px; background: var(--cl-shade-40);
     font-family: 'InterVariable', system-ui, -apple-system, 'Segoe UI', sans-serif; font-style: normal; color: var(--text-primary);

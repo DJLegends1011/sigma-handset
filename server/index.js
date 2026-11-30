@@ -88,6 +88,9 @@ export function register(router, ctx) {
         if (!texts.length) return res.status(502).json({ error: 'the model answered with no text' });
         // the slot as it is now: the reader may have texted again while the model wrote
         const slot = readSlot(req.db, chatId);
+        // the conversation may have gone while the model wrote (a branch, an edit of the story's texts)
+        const still = slot.conversations.some(c => c.id === conv.id) || buildView(slot, historyOf(req.db, chatId)?.history || [], built.names).conversations.some(c => c.id === conv.id);
+        if (!still) return res.status(409).json({ error: 'this conversation is gone from the phone' });
         const real = Date.now();
         texts.forEach((t, i) => addText(slot, { conv: conv.id, from: t.from, text: t.text, at: storyNow(slot.clock, real + i * 1000), real: real + i * 1000 }));
         writeSlot(req.db, chatId, slot);
@@ -118,7 +121,7 @@ export function register(router, ctx) {
         const group = ids.length > 1 || !!title;
         const id = group ? `gc:${slug(title || names.join(' '))}` : `dm:${ids[0]}`;
         if (!slot.conversations.some(c => c.id === id)) {
-            slot.conversations.push({ id, title: group ? (title || names.join(', ')) : slot.contacts.find(c => c.id === ids[0])?.name || names[0], group, members: ids });
+            slot.conversations.push({ id, title: String(group ? (title || names.join(', ')) : slot.contacts.find(c => c.id === ids[0])?.name || names[0]).slice(0, 80), group, members: ids });
         }
         writeSlot(req.db, chatId, slot);
         const again = viewOf(req.db, chatId);

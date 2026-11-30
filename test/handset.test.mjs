@@ -83,6 +83,35 @@ test('changing the clock never moves texts already sent, and a thread keeps its 
     assert.equal(storyNow(slot.clock, 1_700_000), Date.parse('2026-04-12T20:00:00Z') + 200_000 + 3600e3);
 });
 
+test('dressRendered: takes the texts out of the app\'s own HTML, keeps its classes and what the scripts changed', async () => {
+    const { dressRendered, tagRuns } = await import('../client/core/phone-core.js');
+    const raw = '*Three phones buzz.*\n\n<phone from="Kirishima">BRO he knows</phone>\n<phone from="Kirishima">who told him?? it\'s "bad"</phone>\n\n*Plan B.*\n\n<phone chat="Class 3-A" from="Denki">HE HAS A WHISK</phone><phone from="X">changed by a script</phone>';
+    // what the app renders: tags gone, their text kept, a scope class on the top-level elements, a display script's change
+    const html = '<p class="cl-msg-scope-a1"><em>Three phones buzz.</em></p><p class="cl-msg-scope-a1">BRO he knows<br>who told him?? it&#39;s &quot;bad&quot;</p><p class="cl-msg-scope-a1"><em>PLAN B (script)</em></p><p class="cl-msg-scope-a1">HE HAS A WHISK CHANGED</p>';
+    const { html: out, placed } = dressRendered(html, tagRuns(raw));
+    assert.deepEqual(placed, [0, 1]);
+    assert.doesNotMatch(out, /BRO he knows|who told him/);
+    assert.match(out, /<p class="cl-msg-scope-a1"><span class="hs-insert" data-hs-run="0"><\/span><\/p>/, 'the card keeps its paragraph, its line break gone');
+    assert.match(out, /PLAN B \(script\)/, 'the display script\'s change stays');
+    assert.match(out, /<span class="hs-insert" data-hs-run="1"><\/span> CHANGED/, 'a text the script changed is left in place');
+    assert.equal((out.match(/cl-msg-scope-a1/g) || []).length, 4, 'every scope class kept');
+    // nothing found: the HTML is handed back as it was
+    assert.deepEqual(dressRendered('<p>other</p>', tagRuns(raw)), { html: '<p>other</p>', placed: [] });
+});
+
+test('store: a chat switched mid-call never shows the old chat\'s phone', async () => {
+    const { createStore } = await import('../client/store.js');
+    let release;
+    const call = (p) => (p.endsWith('/send') ? new Promise(r => { release = () => r({ conversations: [], contacts: [], clock: {}, chat: 'A' }); }) : Promise.resolve({ conversations: [], contacts: [], clock: {}, chat: p.includes('/B') ? 'B' : 'A' }));
+    const store = createStore({ call });
+    await store.show('A');
+    const sending = store.send('c1', 'hi');
+    await store.show('B');
+    release();
+    await sending;
+    assert.equal(store.view.chat, 'B');
+});
+
 test('parseReply: plain lines for one person, named lines for a group, quotes and bullets trimmed', () => {
     assert.deepEqual(parseReply('"omw!!"\nalmost there', { members: [{ id: 'k', name: 'Kirishima' }], fallbackFrom: 'k' }), [{ from: 'k', text: 'omw!!' }, { from: 'k', text: 'almost there' }]);
     const members = [{ id: 'denki', name: 'Denki Kaminari' }, { id: 'izuku', name: 'Izuku Midoriya' }];

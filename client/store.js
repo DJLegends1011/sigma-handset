@@ -53,8 +53,9 @@ export function createStore({ call, onError }) {
         },
         async send(conv, text) {
             const id = chatId;
-            view = await call(path('/send'), 'POST', { conv, text });
+            const sent = await call(path('/send'), 'POST', { conv, text });
             if (chatId !== id) return;
+            view = sent;
             typing.set(conv, true);
             emit({ type: 'sent', conv });
             try {
@@ -69,13 +70,18 @@ export function createStore({ call, onError }) {
             }
         },
         async startConversation(names, title = '') {
+            const id = chatId;
             const v = await call(path('/conversations'), 'POST', { names, title });
+            if (chatId !== id) return null;
             view = v;
             emit({ type: 'reload' });
             return v.conv;
         },
         async setClock(body) {
-            view = await call(path('/clock'), 'POST', body);
+            const id = chatId;
+            const v = await call(path('/clock'), 'POST', body);
+            if (chatId !== id) return;
+            view = v;
             emit({ type: 'clock' });
         },
     };

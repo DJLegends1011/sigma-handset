@@ -3,7 +3,7 @@
 // The look was settled by prototype round 1 (B, the floating handset; see prototype/ui-variants).
 import { createStore } from './store.js';
 import { createPhone } from './phone.js';
-import { splitTags, hasTags, isUser, slug } from './core/phone-core.js';
+import { hasTags, tagRuns, dressRendered, isUser, slug } from './core/phone-core.js';
 import { hueOf, shortName } from './core/view-helpers.js';
 
 let teardown = [];
@@ -145,35 +145,25 @@ export default {
         ctx.events.on('chat.updated', ({ ids, origin }) => { if (origin === 'remote' && ids.includes(store.chatId)) reloadSoon(); });
 
         // ---------------- the phone card in a reply ----------------
-        // A reply that holds <phone> tags is drawn again from its text: the prose through the app's own
-        // formatter, each run of texts as a card's place; message.enhance fills the cards.
-        ctx.hooks.add('message.render', (html, { message, format }) => {
+        // The app renders the reply as usual (its display regex scripts, sanitizer and scope classes) and drops
+        // the <phone> tags, keeping their text; the render filter takes that text out of the app's own HTML and
+        // leaves a card's place where each run of texts began; message.enhance fills the cards.
+        ctx.hooks.add('message.render', (html, { message }) => {
             const text = ctx.messages.shown(message);
             if (!hasTags(text)) return undefined;
-            let out = '';
-            let run = -1;
-            let k = 0;
-            for (const p of splitTags(text)) {
-                if (p.type === 'phone') {
-                    if (run < 0) { run = k++; out += `<div class="hs-insert" data-hs-run="${run}"></div>`; }
-                    continue;
-                }
-                if (!p.text.trim()) continue;
-                run = -1;
-                out += format(p.text);
-            }
-            return out;
+            const { html: dressed, placed } = dressRendered(html, tagRuns(text));
+            return placed.length ? dressed : undefined;
         });
         ctx.hooks.add('message.enhance', ({ chatId, el, message }) => {
             follow(chatId);
             const text = ctx.messages.shown(message);
             if (!hasTags(text)) return;
-            const runs = [];
-            let cur = null;
-            for (const p of splitTags(text)) {
-                if (p.type === 'phone') { if (!cur) { cur = []; runs.push(cur); } cur.push(p); } else if (p.text.trim()) cur = null;
+            const runs = tagRuns(text);
+            for (const slotEl of el.querySelectorAll('.hs-insert')) {
+                // the sanitizer renames a message's data-* to data-user-*
+                const r = Number(slotEl.dataset.userHsRun ?? slotEl.dataset.hsRun);
+                if (runs[r]) fillCard(slotEl, runs[r], message);
             }
-            el.querySelectorAll('.hs-insert').forEach((slotEl, i) => { if (runs[i]) fillCard(slotEl, runs[i], message); });
         });
         function convIdFor(p, message) {
             const names = store.view?.names || { userName: '', charName: message?.name || '' };
