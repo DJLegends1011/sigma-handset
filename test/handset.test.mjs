@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-    splitTags, buildView, normalizeSlot, parseReply, storyNow, phoneSnapshot, addText, markRead, slug, isUser,
+    splitTags, buildView, normalizeSlot, parseReply, storyNow, phoneSnapshot, addText, markRead, slug, isUser, anchorOf,
 } from '../client/core/phone-core.js';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,6 +71,8 @@ test('changing the clock never moves texts already sent, and a thread keeps its 
     const slot = normalizeSlot({});
     const names = { charName: 'Mina', userName: 'Izzy', nowMs: 2_000_000 };
     const history = [{ id: 1, seq: 0, text: '<phone from="Kirishima">first</phone>', realMs: 1_000_000 }];
+    // a text typed on the phone before the clock changes: the phone held texts then, so nothing moves
+    addText(slot, { conv: 'dm:kirishima', from: 'me', text: 'zero', at: storyNow(slot.clock, 1_200_000), real: 1_200_000 });
     const before = buildView(slot, history, names).conversations[0].texts[0].at;
     // the story set back to an April evening, then an hour skipped, after that text
     slot.clock = changeClock(slot.clock, { mode: 'story', at: Date.parse('2026-04-12T20:00:00Z') }, 1_500_000);
@@ -79,8 +81,45 @@ test('changing the clock never moves texts already sent, and a thread keeps its 
     const v = buildView(slot, history, names);
     const texts = v.conversations[0].texts;
     assert.equal(texts[0].at, before, 'the old text kept its time');
-    assert.deepEqual(texts.map(t => t.text), ['first', 'second'], 'written order, though the story clock went back');
+    assert.deepEqual(texts.map(t => t.text), ['first', 'zero', 'second'], 'written order, though the story clock went back');
     assert.equal(storyNow(slot.clock, 1_700_000), Date.parse('2026-04-12T20:00:00Z') + 200_000 + 3600e3);
+});
+
+test('a fork: messages from before the story clock was first set sit at that moment, not days earlier', async () => {
+    const { changeClock } = await import('../client/core/phone-core.js');
+    const slot = normalizeSlot({});
+    const setReal = Date.parse('2026-11-30T06:10:00Z');
+    const storyAt = Date.parse('2026-11-30T23:13:00Z');
+    const names = { charName: 'Juri Han', userName: 'Demetri', nowMs: setReal + 300_000 };
+    const history = [
+        { id: 1, seq: 1, text: '<phone from="Demetri" to="Juri Han">huh</phone>', realMs: Date.parse('2026-11-21T20:17:00Z') }, // the parent's date
+        { id: 2, seq: 2, text: '<phone from="Juri Han">stfu geek</phone>', realMs: setReal + 120_000 },
+    ];
+    slot.clock = changeClock(slot.clock, { mode: 'story', at: storyAt }, setReal);
+    const texts = buildView(slot, history, names).conversations[0].texts;
+    assert.deepEqual(texts.map(t => t.text), ['huh', 'stfu geek']);
+    assert.equal(texts[0].at, storyAt, 'the inherited message sits at the moment the clock was set');
+    assert.equal(texts[1].at, storyAt + 120_000 + 1, '(+1 ms: its first text, which keeps a reply\'s texts in written order)');
+});
+
+test('phone texts follow the reply they were sent after: swiped away they hide, swiped back they return', () => {
+    const slot = normalizeSlot({ conversations: [{ id: 'dm:juri-han', title: 'Juri Han', members: ['juri-han'] }] });
+    const names = { charName: 'Juri Han', userName: 'Demetri', nowMs: 10_000_000 };
+    const swipe0 = [{ id: 1, seq: 0, text: 'hi', realMs: 1000 }, { id: 2, seq: 1, text: 'swipe zero', realMs: 2000, swipeId: 0 }];
+    addText(slot, { conv: 'dm:juri-han', from: 'me', text: '6 sharp', at: 3000, real: 3000, after: anchorOf(swipe0) });
+    addText(slot, { conv: 'dm:juri-han', from: 'juri-han', text: 'door is open', at: 4000, real: 4000, after: anchorOf(swipe0) });
+    addText(slot, { conv: 'dm:juri-han', from: 'me', text: 'old text, from before anchors', at: 500, real: 500 });
+    const shown = (h) => buildView(slot, h, names).conversations[0]?.texts.map(t => t.text) || [];
+    assert.deepEqual(shown(swipe0), ['old text, from before anchors', '6 sharp', 'door is open']);
+    const swipe1 = [swipe0[0], { ...swipe0[1], text: 'swipe one', swipeId: 1, realMs: 5000 }];
+    assert.deepEqual(shown(swipe1), ['old text, from before anchors'], 'swiped away: the texts that answered it hide');
+    assert.equal(buildView(slot, swipe1, names).conversations[0].unread, 0, 'a hidden answer is never unread');
+    assert.deepEqual(shown(swipe0), ['old text, from before anchors', '6 sharp', 'door is open'], 'swiped back: they return');
+    assert.deepEqual(shown(swipe0.slice(0, 1)), ['old text, from before anchors'], 'the reply deleted: they go');
+    // a reply the RP added after the texts keeps them
+    assert.deepEqual(shown([...swipe0, { id: 3, seq: 2, text: 'later', realMs: 9000 }]).length, 3);
+    // stored and read back
+    assert.equal(normalizeSlot(JSON.parse(JSON.stringify(slot))).texts[0].after, anchorOf(swipe0));
 });
 
 test('dressRendered: takes the texts out of the app\'s own HTML, keeps its classes and what the scripts changed', async () => {
@@ -141,14 +180,20 @@ before(async () => {
     const char = await s.importCard({ name: 'Mina Ashido', description: 'A bubbly classmate who loves gossip.', first_mes: 'hi' });
     const chat = await s.api(`/characters/${char.id}/chats`, 'POST', { name: 'Phone test' });
     chatId = chat.body.id || chat.body.chat?.id;
-    await s.api(`/chats/${chatId}/messages`, 'PUT', { messages: [
-        { name: 'Mina Ashido', is_user: false, mes: 'Her phone buzzes. <phone from="Kirishima" to="{{user}}">he knows about the cake</phone>', send_date: new Date().toISOString() },
-    ] });
+    await s.api(`/chats/${chatId}/messages`, 'PUT', { messages: [firstReply()] });
 });
 after(async () => {
     mock?.close();
     try { await sigma?.close(); } catch { /* temp home on Windows */ }
 });
+
+const SENT_AT = new Date().toISOString();
+const FIRST = 'Her phone buzzes. <phone from="Kirishima" to="{{user}}">he knows about the cake</phone>';
+// the chat's one reply, on its first swipe or on a second one that went elsewhere
+function firstReply(swipe = 0) {
+    const swipes = [FIRST, 'Her phone stays quiet.'];
+    return { name: 'Mina Ashido', is_user: false, mes: swipes[swipe], swipes, swipe_id: swipe, send_date: SENT_AT };
+}
 
 test('server: the view reads story texts, a text gets an answer from the model, and the slot keeps both', async () => {
     const ext = s.ext('handset');
@@ -168,6 +213,14 @@ test('server: the view reads story texts, a text gets an answer from the model, 
     await ext(`/chats/${chatId}/read`, 'POST', { conv: 'dm:kirishima' });
     v = await ext(`/chats/${chatId}`);
     assert.equal(v.body.conversations.find(c => c.id === 'dm:kirishima').unread, 0);
+    // the reply swiped: the texts typed after it, and their answers, hide with it; swiped back, they return
+    await s.api(`/chats/${chatId}/messages`, 'PUT', { messages: [firstReply(1)] });
+    v = await ext(`/chats/${chatId}`);
+    assert.equal(v.status, 200);
+    assert.ok(!v.body.conversations.some(c => c.texts.some(t => t.text === 'who told him??' || t.text === 'omw!!')), JSON.stringify(v.body.conversations));
+    await s.api(`/chats/${chatId}/messages`, 'PUT', { messages: [firstReply(0)] });
+    v = await ext(`/chats/${chatId}`);
+    assert.deepEqual(v.body.conversations.find(c => c.id === 'dm:kirishima').texts.map(t => t.text).slice(-3), ['who told him??', 'omw!!', 'almost there']);
 });
 
 test('server: a group, the clock, and the phone in the roleplay prompt', async () => {

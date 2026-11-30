@@ -166,7 +166,7 @@ export function normalizeSlot(raw) {
     out.conversations = (Array.isArray(s.conversations) ? s.conversations : []).filter(c => c && c.id).slice(0, 200)
         .map(c => ({ id: String(c.id), title: String(c.title || '').slice(0, 80), group: !!c.group, members: (Array.isArray(c.members) ? c.members : []).map(String).slice(0, 30) }));
     out.texts = (Array.isArray(s.texts) ? s.texts : []).filter(t => t && t.conv && t.text).slice(-2000)
-        .map(t => ({ id: String(t.id), n: Number(t.n) || 0, conv: String(t.conv), from: String(t.from || 'me'), text: String(t.text).slice(0, MAX_TEXT), at: Number(t.at) || 0, real: Number(t.real) || Number(t.at) || 0 }));
+        .map(t => ({ id: String(t.id), n: Number(t.n) || 0, conv: String(t.conv), from: String(t.from || 'me'), text: String(t.text).slice(0, MAX_TEXT), at: Number(t.at) || 0, real: Number(t.real) || Number(t.at) || 0, after: t.after ? String(t.after).slice(0, 80) : null }));
     out.reads = s.reads && typeof s.reads === 'object' ? { ...s.reads } : {};
     out.clock = { ...defaultClock(), ...(s.clock && typeof s.clock === 'object' ? s.clock : {}) };
     if (Array.isArray(out.clock.segments)) out.clock.segments = out.clock.segments.filter(x => x && typeof x === 'object').slice(-50);
@@ -179,6 +179,18 @@ export function isUser(name, userName) {
     const n = String(name || '').trim().toLowerCase();
     if (!n) return false;
     return n === '{{user}}' || n === 'you' || n === 'me' || n === String(userName || '').trim().toLowerCase();
+}
+
+// ---------------- what a phone text followed ----------------
+// A text typed on the phone (and its answer) follows the reply shown when it was sent: the message at that
+// place, on that swipe, written at that moment. Swipe that reply away, delete it or branch before it, and the
+// texts go with it; swipe back and they return, as the story's own texts do. Branches keep places, swipes
+// and dates, so the texts travel with a branch. Texts from before this existed follow nothing (always shown).
+export const anchorKey = (m) => `${Number(m.seq) || 0}:${Number(m.swipeId) || 0}:${Number(m.realMs) || 0}`;
+/** The anchor for a text sent now: the newest message the reader sees. */
+export function anchorOf(history) {
+    const m = Array.isArray(history) ? history.at(-1) : null;
+    return m ? anchorKey(m) : null;
 }
 
 // ---------------- the view ----------------
@@ -210,6 +222,14 @@ export function buildView(slot, history, names) {
     };
     for (const c of slot.conversations) ensureConv(c.id, c.title, c.group, c.members);
 
+    // Messages from before the story clock was first set (a fork keeps its parent's dates) count as
+    // happening when it was set, unless the phone already held texts from then: no fake days-long gap.
+    const segs = Array.isArray(slot.clock?.segments) && slot.clock.segments.length ? slot.clock.segments : [slot.clock || {}];
+    const firstStory = segs.find(x => x && x.mode === 'story');
+    const storySince = Number(firstStory?.since) || 0;
+    const floor = firstStory && !slot.texts.some(t => t.real < storySince) ? storySince : 0;
+    const shownAnchors = new Set(history.map(anchorKey));
+
     // texts the story wrote, in history order
     for (const msg of history) {
         if (!hasTags(msg.text)) continue;
@@ -227,16 +247,17 @@ export function buildView(slot, history, names) {
                 conv = ensureConv(dmId(other.id), other.name, false, [other.id]);
             }
             const real = (msg.realMs || nowMs) + n; // keeps a reply's texts in their written order
-            conv.texts.push({ id: `rp:${msg.id}:${n}`, from: fromUser ? 'me' : sender.id, text: p.text, at: storyNow(slot.clock, real), real, origin: 'story', seq: msg.seq });
+            conv.texts.push({ id: `rp:${msg.id}:${n}`, from: fromUser ? 'me' : sender.id, text: p.text, at: storyNow(slot.clock, Math.max(real, floor)), real, origin: 'story', seq: msg.seq });
         }
     }
     // texts typed on the phone, and their answers
     for (const t of slot.texts) {
         const c = convs.get(t.conv);
-        if (!c) continue;
+        if (!c || (t.after && !shownAnchors.has(t.after))) continue;
         c.texts.push({ id: t.id, n: t.n, from: t.from, text: t.text, at: t.at, real: t.real, origin: 'phone' });
     }
     const list = [...convs.values()].map(c => {
+        // texts hidden with a swiped-away reply never count as unread
         // in the order they were sent, which a clock set back in time never changes
         c.texts.sort((a, b) => a.real - b.real);
         // a story text was read in the story itself; only an answer that arrived on the phone waits
@@ -257,9 +278,9 @@ export function markRead(slot, convId) {
 }
 
 /** Adds a text to the slot; answers it. at = story ms. */
-export function addText(slot, { conv, from, text, at, real = Date.now() }) {
+export function addText(slot, { conv, from, text, at, real = Date.now(), after = null }) {
     slot.seq = (Number(slot.seq) || 0) + 1;
-    const t = { id: `t${slot.seq}`, n: slot.seq, conv: String(conv), from: String(from), text: String(text).slice(0, MAX_TEXT), at: Number(at) || 0, real: Number(real) || 0 };
+    const t = { id: `t${slot.seq}`, n: slot.seq, conv: String(conv), from: String(from), text: String(text).slice(0, MAX_TEXT), at: Number(at) || 0, real: Number(real) || 0, after: after ? String(after) : null };
     slot.texts.push(t);
     if (slot.texts.length > 2000) slot.texts.splice(0, slot.texts.length - 2000);
     return t;

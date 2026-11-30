@@ -1,7 +1,7 @@
 // Handset, the server half: each chat's phone in its slot, texting through the reader's own model,
 // and the phone in the roleplay's prompt (a block, or {{phone}} / {{phone_rules}} where a preset writes them).
 import {
-    normalizeSlot, buildView, phoneSnapshot, phoneRules, parseReply, addText, markRead, storyNow, changeClock, slug, clockParts,
+    normalizeSlot, buildView, phoneSnapshot, phoneRules, parseReply, addText, markRead, storyNow, changeClock, slug, clockParts, anchorOf,
 } from '../client/core/phone-core.js';
 
 const ID = 'handset';
@@ -19,7 +19,7 @@ export function register(router, ctx) {
         if (!read) return null;
         const history = read.history.filter(h => ctx.prompt.visible(h.msg)).map(h => ({
             id: h.id, seq: h.seq, text: ctx.messages.shown(h.msg), isUser: !!h.msg.is_user, name: h.msg.name,
-            realMs: ctx.stores.chats.parseStDate(h.msg.send_date) || 0,
+            realMs: ctx.stores.chats.parseStDate(h.msg.send_date) || 0, swipeId: Number.isInteger(h.msg.swipe_id) ? h.msg.swipe_id : 0,
         }));
         return { read, history };
     }
@@ -58,7 +58,7 @@ export function register(router, ctx) {
         if (!built.view.conversations.some(c => c.id === conv) && !built.slot.conversations.some(c => c.id === conv)) {
             return res.status(404).json({ error: 'no such conversation on this phone' });
         }
-        addText(built.slot, { conv, from: 'me', text, at: storyNow(built.slot.clock) });
+        addText(built.slot, { conv, from: 'me', text, at: storyNow(built.slot.clock), after: anchorOf(built.h.history) });
         markRead(built.slot, conv);
         writeSlot(req.db, chatId, built.slot);
         const again = viewOf(req.db, chatId);
@@ -92,7 +92,9 @@ export function register(router, ctx) {
         const still = slot.conversations.some(c => c.id === conv.id) || buildView(slot, historyOf(req.db, chatId)?.history || [], built.names).conversations.some(c => c.id === conv.id);
         if (!still) return res.status(409).json({ error: 'this conversation is gone from the phone' });
         const real = Date.now();
-        texts.forEach((t, i) => addText(slot, { conv: conv.id, from: t.from, text: t.text, at: storyNow(slot.clock, real + i * 1000), real: real + i * 1000 }));
+        // the answer follows the reply the texts it answers followed (a swipe meanwhile hides it with them)
+        const after = anchorOf(built.h.history);
+        texts.forEach((t, i) => addText(slot, { conv: conv.id, from: t.from, text: t.text, at: storyNow(slot.clock, real + i * 1000), real: real + i * 1000, after }));
         writeSlot(req.db, chatId, slot);
         const again = viewOf(req.db, chatId);
         again.reqDb = req.db;
