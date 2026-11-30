@@ -95,11 +95,14 @@ test('a fork: messages from before the story clock was first set sit at that mom
         { id: 1, seq: 1, text: '<phone from="Demetri" to="Juri Han">huh</phone>', realMs: Date.parse('2026-11-21T20:17:00Z') }, // the parent's date
         { id: 2, seq: 2, text: '<phone from="Juri Han">stfu geek</phone>', realMs: setReal + 120_000 },
     ];
-    slot.clock = changeClock(slot.clock, { mode: 'story', at: storyAt }, setReal);
+    slot.clock = changeClock(slot.clock, { mode: 'story', at: storyAt - 2 * 3600e3 }, setReal - 2000);
+    // set two hours early, then skipped ahead twice before the phone was used
+    slot.clock = changeClock(slot.clock, { skipMs: 3600e3 }, setReal - 1000);
+    slot.clock = changeClock(slot.clock, { skipMs: 3600e3 }, setReal);
     const texts = buildView(slot, history, names).conversations[0].texts;
     assert.deepEqual(texts.map(t => t.text), ['huh', 'stfu geek']);
-    assert.equal(texts[0].at, storyAt, 'the inherited message sits at the moment the clock was set');
-    assert.equal(texts[1].at, storyAt + 120_000 + 1, '(+1 ms: its first text, which keeps a reply\'s texts in written order)');
+    assert.equal(texts[0].at, storyAt + 2000, '(the clock ran 2 s live while skipping) the inherited message sits at the clock as it stood when the phone was first used');
+    assert.equal(texts[1].at, storyAt + 2000 + 120_000 + 1, '(+1 ms: its first text, which keeps a reply\'s texts in written order)');
 });
 
 test('phone texts follow the reply they were sent after: swiped away they hide, swiped back they return', () => {

@@ -223,11 +223,17 @@ export function buildView(slot, history, names) {
     for (const c of slot.conversations) ensureConv(c.id, c.title, c.group, c.members);
 
     // Messages from before the story clock was first set (a fork keeps its parent's dates) count as
-    // happening when it was set, unless the phone already held texts from then: no fake days-long gap.
+    // happening at the clock as it stood when the phone was first used after that (the reader may set the
+    // time, then skip ahead a few times), unless the phone already held texts from before: no fake gap.
     const segs = Array.isArray(slot.clock?.segments) && slot.clock.segments.length ? slot.clock.segments : [slot.clock || {}];
     const firstStory = segs.find(x => x && x.mode === 'story');
     const storySince = Number(firstStory?.since) || 0;
-    const floor = firstStory && !slot.texts.some(t => t.real < storySince) ? storySince : 0;
+    let floor = 0;
+    if (firstStory && !slot.texts.some(t => t.real < storySince)) {
+        const uses = [...slot.texts.map(t => t.real), ...history.filter(m => hasTags(m.text)).map(m => Number(m.realMs) || 0)].filter(r => r >= storySince);
+        const firstUse = uses.length ? Math.min(...uses) : Infinity;
+        for (const seg of segs) if ((Number(seg?.since) || 0) >= storySince && (Number(seg?.since) || 0) <= firstUse) floor = Number(seg.since) || 0;
+    }
     const shownAnchors = new Set(history.map(anchorKey));
 
     // texts the story wrote, in history order
