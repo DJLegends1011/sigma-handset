@@ -105,6 +105,20 @@ test('a fork: messages from before the story clock was first set sit at that mom
     assert.equal(texts[1].at, storyAt + 2000 + 120_000 + 1, '(+1 ms: its first text, which keeps a reply\'s texts in written order)');
 });
 
+test('the clock floor: a story clock set but the phone never used yet, and the cap keeps the first story segment', async () => {
+    const { changeClock, capSegments } = await import('../client/core/phone-core.js');
+    const slot = normalizeSlot({});
+    const storyAt = Date.parse('2026-11-30T23:00:00Z');
+    slot.clock = changeClock(slot.clock, { mode: 'story', at: storyAt }, 1_000_000);
+    const history = [{ id: 1, seq: 0, text: '<phone from="Juri Han">old</phone>', realMs: 10 }];
+    const t = buildView(slot, history, { charName: 'Juri Han', userName: 'D', nowMs: 2_000_000 }).conversations[0].texts[0];
+    assert.ok(Number.isFinite(t.at) && t.at >= storyAt, 'no phone use yet: the newest segment, never NaN');
+    for (let i = 0; i < 80; i++) slot.clock = changeClock(slot.clock, { skipMs: 60e3 }, 1_100_000 + i);
+    assert.equal(slot.clock.segments.length, 50);
+    assert.equal(slot.clock.segments[0].since, 1_000_000, 'the first story segment survives the cap');
+    assert.equal(capSegments([1, 2]).length, 2);
+});
+
 test('phone texts follow the reply they were sent after: swiped away they hide, swiped back they return', () => {
     const slot = normalizeSlot({ conversations: [{ id: 'dm:juri-han', title: 'Juri Han', members: ['juri-han'] }] });
     const names = { charName: 'Juri Han', userName: 'Demetri', nowMs: 10_000_000 };
@@ -119,6 +133,10 @@ test('phone texts follow the reply they were sent after: swiped away they hide, 
     assert.equal(buildView(slot, swipe1, names).conversations[0].unread, 0, 'a hidden answer is never unread');
     assert.deepEqual(shown(swipe0), ['old text, from before anchors', '6 sharp', 'door is open'], 'swiped back: they return');
     assert.deepEqual(shown(swipe0.slice(0, 1)), ['old text, from before anchors'], 'the reply deleted: they go');
+    // an earlier message deleted: the reply moves up a place, its texts stay
+    assert.deepEqual(shown([{ ...swipe0[1], seq: 0 }]), ['old text, from before anchors', '6 sharp', 'door is open'], 'renumbered by a delete');
+    // regenerated in place (a new moment on the same swipe): the reply they answered is gone, so are they
+    assert.deepEqual(shown([swipe0[0], { ...swipe0[1], text: 'regenerated', realMs: 7000 }]), ['old text, from before anchors'], 'regenerate hides them');
     // a reply the RP added after the texts keeps them
     assert.deepEqual(shown([...swipe0, { id: 3, seq: 2, text: 'later', realMs: 9000 }]).length, 3);
     // stored and read back
@@ -224,6 +242,12 @@ test('server: the view reads story texts, a text gets an answer from the model, 
     await s.api(`/chats/${chatId}/messages`, 'PUT', { messages: [firstReply(0)] });
     v = await ext(`/chats/${chatId}`);
     assert.deepEqual(v.body.conversations.find(c => c.id === 'dm:kirishima').texts.map(t => t.text).slice(-3), ['who told him??', 'omw!!', 'almost there']);
+    // a message before it, then gone again: the reply changes place both times, its texts stay
+    const earlier = { name: 'Izzy', is_user: true, mes: 'hey', send_date: new Date(Date.parse(SENT_AT) - 60e3).toISOString() };
+    await s.api(`/chats/${chatId}/messages`, 'PUT', { messages: [earlier, firstReply(0)] });
+    v = await ext(`/chats/${chatId}`);
+    assert.ok(v.body.conversations.find(c => c.id === 'dm:kirishima').texts.some(t => t.text === 'almost there'), 'kept at a new place');
+    await s.api(`/chats/${chatId}/messages`, 'PUT', { messages: [firstReply(0)] });
 });
 
 test('server: a group, the clock, and the phone in the roleplay prompt', async () => {

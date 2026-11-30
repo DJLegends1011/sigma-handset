@@ -121,7 +121,15 @@ export function storyNow(clock, realMs = Date.now()) {
     return realMs + skip;
 }
 
-/** The clock with a change from now on: a new segment; the newest 50 kept. */
+/** Segments capped at 50, always keeping the first story one (old messages are timed from it). */
+export function capSegments(segs) {
+    if (segs.length <= 50) return segs;
+    const first = segs.find(x => x && x.mode === 'story');
+    const tail = segs.slice(-49);
+    return first && !tail.includes(first) ? [first, ...tail] : segs.slice(-50);
+}
+
+/** The clock with a change from now on: a new segment; capped by capSegments. */
 export function changeClock(clock, change, realMs = Date.now()) {
     const cur = segmentAt(clock, realMs) || defaultClock();
     const segs = Array.isArray(clock?.segments) ? clock.segments.slice() : [{ ...defaultClock(), ...(clock || {}), segments: undefined, since: 0 }];
@@ -132,7 +140,7 @@ export function changeClock(clock, change, realMs = Date.now()) {
     for (const seg of segs) delete seg.segments;
     const kept = segs.filter(seg => (Number(seg.since) || 0) < realMs);
     kept.push(next);
-    const out = { ...next, segments: kept.slice(-50) };
+    const out = { ...next, segments: capSegments(kept) };
     return out;
 }
 
@@ -169,7 +177,7 @@ export function normalizeSlot(raw) {
         .map(t => ({ id: String(t.id), n: Number(t.n) || 0, conv: String(t.conv), from: String(t.from || 'me'), text: String(t.text).slice(0, MAX_TEXT), at: Number(t.at) || 0, real: Number(t.real) || Number(t.at) || 0, after: t.after ? String(t.after).slice(0, 80) : null }));
     out.reads = s.reads && typeof s.reads === 'object' ? { ...s.reads } : {};
     out.clock = { ...defaultClock(), ...(s.clock && typeof s.clock === 'object' ? s.clock : {}) };
-    if (Array.isArray(out.clock.segments)) out.clock.segments = out.clock.segments.filter(x => x && typeof x === 'object').slice(-50);
+    if (Array.isArray(out.clock.segments)) out.clock.segments = capSegments(out.clock.segments.filter(x => x && typeof x === 'object'));
     out.seq = Math.max(Number(s.seq) || 0, ...out.texts.map(t => t.n));
     return out;
 }
@@ -186,7 +194,10 @@ export function isUser(name, userName) {
 // place, on that swipe, written at that moment. Swipe that reply away, delete it or branch before it, and the
 // texts go with it; swipe back and they return, as the story's own texts do. Branches keep places, swipes
 // and dates, so the texts travel with a branch. Texts from before this existed follow nothing (always shown).
+// Deleting an earlier message renumbers the ones after it, so a key that misses by place is matched again
+// by swipe and moment alone (a regenerate rewrites the moment: the reply they answered is gone, as on a swipe).
 export const anchorKey = (m) => `${Number(m.seq) || 0}:${Number(m.swipeId) || 0}:${Number(m.realMs) || 0}`;
+const looseOf = (key) => { const [, sw, ms] = String(key).split(':'); return Number(ms) ? `${sw}:${ms}` : null; };
 /** The anchor for a text sent now: the newest message the reader sees. */
 export function anchorOf(history) {
     const m = Array.isArray(history) ? history.at(-1) : null;
@@ -231,10 +242,12 @@ export function buildView(slot, history, names) {
     let floor = 0;
     if (firstStory && !slot.texts.some(t => t.real < storySince)) {
         const uses = [...slot.texts.map(t => t.real), ...history.filter(m => hasTags(m.text)).map(m => Number(m.realMs) || 0)].filter(r => r >= storySince);
-        const firstUse = uses.length ? Math.min(...uses) : Infinity;
+        const firstUse = uses.reduce((a, b) => Math.min(a, b), Infinity);
         for (const seg of segs) if ((Number(seg?.since) || 0) >= storySince && (Number(seg?.since) || 0) <= firstUse) floor = Number(seg.since) || 0;
     }
     const shownAnchors = new Set(history.map(anchorKey));
+    const shownLoose = new Set(history.map(m => looseOf(anchorKey(m))).filter(Boolean));
+    const anchorShown = (key) => shownAnchors.has(key) || (looseOf(key) !== null && shownLoose.has(looseOf(key)));
 
     // texts the story wrote, in history order
     for (const msg of history) {
@@ -259,7 +272,7 @@ export function buildView(slot, history, names) {
     // texts typed on the phone, and their answers
     for (const t of slot.texts) {
         const c = convs.get(t.conv);
-        if (!c || (t.after && !shownAnchors.has(t.after))) continue;
+        if (!c || (t.after && !anchorShown(t.after))) continue;
         c.texts.push({ id: t.id, n: t.n, from: t.from, text: t.text, at: t.at, real: t.real, origin: 'phone' });
     }
     const list = [...convs.values()].map(c => {
