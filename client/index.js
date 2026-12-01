@@ -134,6 +134,7 @@ export default {
         // Gallery or Lorebooks, its tile under Windows, its unread texts a dot on the tile and the options button.
         const WIN_BTN = 'extBtn-handset-phone'; // the host's opener id for "handset/phone"
         let winPhone = null;
+        let closeWin = null; // the window's own close, from its context
         ctx.ui.addChatWindow({
             id: 'phone', label: 'Phone', icon: 'fa-mobile-screen-button',
             when: () => isMobile(),
@@ -144,7 +145,7 @@ export default {
                     onReference: () => CoreAPI.showToast('Referencing a conversation in the roleplay comes in a later version.', 'info', 4000),
                 });
             },
-            onOpen() { winPhone?.render(); },
+            onOpen(context) { closeWin = context?.close || null; winPhone?.render(); },
         });
         const windowOpen = () => document.getElementById(WIN_BTN)?.classList.contains('is-panel-open');
         // open the phone where this form factor keeps it, at a thread or its home
@@ -157,27 +158,43 @@ export default {
         // the unread dot: the core's own is-marked, on the window's opener, its phone tile, and the options
         // button that holds the tile (only while we set it there, so the core's own marks stay the core's)
         let optionsMarkedByUs = false;
+        let selfWrite = false;
         function paintDots() {
             const on = store.totalUnread() > 0;
             document.getElementById(WIN_BTN)?.classList.toggle('is-marked', on);
             document.querySelector(`[data-opt="win:${WIN_BTN}"]`)?.classList.toggle('is-marked', on);
             const opts = document.getElementById('chatConvOptions');
             if (!opts) return;
+            watchOptions(opts);
+            selfWrite = true;
             if (on && isMobile() && !opts.classList.contains('is-marked')) { opts.classList.add('is-marked'); optionsMarkedByUs = true; }
             else if ((!on || !isMobile()) && optionsMarkedByUs) { opts.classList.remove('is-marked'); optionsMarkedByUs = false; }
+            selfWrite = false;
         }
         const offDots = store.subscribe(() => paintDots());
-        // the options sheet is built when it opens, and the core repaints its button's marks: paint again after
-        const dotWatch = new MutationObserver(() => {
-            if (!store.totalUnread()) return;
-            const tile = document.querySelector(`[data-opt="win:${WIN_BTN}"]`);
-            const opts = document.getElementById('chatConvOptions');
-            if ((tile && !tile.classList.contains('is-marked')) || (isMobile() && opts && !opts.classList.contains('is-marked'))) {
-                if (opts && !opts.classList.contains('is-marked')) optionsMarkedByUs = false;
-                paintDots();
-            }
+        // The options button alone is watched: the core repaints its marks (a reply's commit). A mark the core
+        // adds is the core's from then on; a mark it clears while texts wait is painted again.
+        let watchedOpts = null;
+        const optsWatch = new MutationObserver((records) => {
+            if (selfWrite) return;
+            const opts = watchedOpts;
+            const now = opts?.classList.contains('is-marked');
+            const was = records.some(r => /(^|\s)is-marked(\s|$)/.test(r.oldValue || ''));
+            if (now && !was) optionsMarkedByUs = false;
+            else if (!now && store.totalUnread() && isMobile()) { optionsMarkedByUs = false; paintDots(); }
         });
-        dotWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+        function watchOptions(opts) {
+            if (watchedOpts === opts) return;
+            optsWatch.disconnect();
+            watchedOpts = opts;
+            optsWatch.observe(opts, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+        }
+        // the options sheet (and its tiles) is built when that button is pressed: paint its tile then
+        const onOptionsClick = (e) => {
+            if (!e.target.closest?.('#chatConvOptions')) return;
+            requestAnimationFrame(() => requestAnimationFrame(paintDots));
+        };
+        document.addEventListener('click', onOptionsClick, true);
 
         // ---------------- following the open chat ----------------
         function follow(chatId) {
@@ -192,7 +209,7 @@ export default {
         for (const name of ['message.updated', 'message.deleted', 'message.created']) {
             ctx.events.on(name, ({ chatId }) => { if (chatId && chatId === store.chatId) reloadSoon(); });
         }
-        ctx.events.on('ui.formFactorChanged', () => { mounted?.place?.(); if (isMobile()) mounted?.close?.(); paintDots(); });
+        ctx.events.on('ui.formFactorChanged', () => { mounted?.place?.(); if (isMobile()) mounted?.close?.(); else { closeWin?.(); closeWin = null; } paintDots(); });
         ctx.events.on('chat.updated', ({ ids, origin }) => { if (origin === 'remote' && ids.includes(store.chatId)) reloadSoon(); });
 
         // ---------------- the phone card in a reply ----------------
@@ -293,9 +310,10 @@ export default {
 
         teardown = [
             () => mounted?.destroy?.(),
-            () => { offDots(); dotWatch.disconnect(); winPhone?.destroy?.(); winPhone = null; },
+            () => { offDots(); optsWatch.disconnect(); document.removeEventListener('click', onOptionsClick, true); winPhone?.destroy?.(); winPhone = null; },
             () => {
                 document.getElementById(WIN_BTN)?.classList.remove('is-marked');
+                document.querySelector(`[data-opt="win:${WIN_BTN}"]`)?.classList.remove('is-marked');
                 if (optionsMarkedByUs) document.getElementById('chatConvOptions')?.classList.remove('is-marked');
             },
             () => document.querySelectorAll('.hs-insert').forEach(n => n.remove()),
