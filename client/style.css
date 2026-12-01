@@ -287,7 +287,14 @@
     .hs-launcher { right: 14px; bottom: 140px; }
 }
 /* on a phone the launcher starts bottom-left, clear of a reply's swipe arrows (bottom-right); drag moves it */
-html.cl-mobile .hs-launcher { right: auto; left: 12px; bottom: 104px; width: 46px; height: 46px; font-size: 18px; }
+/* on a phone the phone is the Phone window (its tile under Windows), so the floating handset steps aside */
+html.cl-mobile .hs-launcher, html.cl-mobile .hs-device { display: none; }
+.hs-window-screen {
+    height: 100%; min-height: 0; overflow: hidden;
+    background: radial-gradient(120% 60% at 50% 0%, rgba(var(--accent-rgb), 0.16), transparent 70%), var(--bg-secondary);
+}
+.hs-window-screen .hs-phone { height: 100%; }
+.cxw-body:has(> .hs-window-screen) { padding: 0; }
 html.cl-mobile .hs-device { position: fixed; inset: 0; width: auto; height: auto; z-index: 1150; }
 html.cl-mobile .hs-device-bezel { border-radius: 0; padding: 0; background: transparent; box-shadow: none; }
 html.cl-mobile .hs-device-screen { border-radius: 0; padding-top: env(safe-area-inset-top); }

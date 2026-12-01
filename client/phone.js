@@ -172,8 +172,11 @@ export function createPhone(root, { store, esc, onReference, onError }) {
         const sc = el.querySelector('[data-hs-scroll]');
         if (sc && atEnd) sc.scrollTop = sc.scrollHeight;
         if (focused) { const i = el.querySelector('.hs-input'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
-        if (S.thread && S.screen === 'messages' && store.conv(S.thread)?.unread) void store.markRead(S.thread);
+        // read only by a phone the reader can see: a shut window or a put-away handset leaves the texts unread
+        if (S.thread && S.screen === 'messages' && store.conv(S.thread)?.unread && shown()) void store.markRead(S.thread);
     }
+    const shown = () => (typeof el.checkVisibility === 'function'
+        ? el.checkVisibility({ visibilityProperty: true }) : !!el.offsetParent) && !el.closest('[hidden], [aria-hidden="true"]');
 
     // the live clock: only the clock's own text moves, once a second
     function tick() {

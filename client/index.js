@@ -1,5 +1,6 @@
-// Handset, the client half: the floating phone over the open conversation (a draggable launcher and a
-// device; full screen on a phone), and a phone card in each reply where the story sent a text.
+// Handset, the client half: the floating phone over the open conversation on desktop (a draggable launcher
+// and a device), the Phone window under Windows on a phone, and a phone card in each reply where the story
+// sent a text.
 // The look was settled by prototype round 1 (B, the floating handset; see prototype/ui-variants).
 import { createStore } from './store.js';
 import { createPhone } from './phone.js';
@@ -128,6 +129,56 @@ export default {
             return mounted;
         }
 
+        // ---------------- the Phone window (a phone's Windows tiles) ----------------
+        // On a phone the floating launcher sat over the transcript; there the phone is a chat window like
+        // Gallery or Lorebooks, its tile under Windows, its unread texts a dot on the tile and the options button.
+        const WIN_BTN = 'extBtn-handset-phone'; // the host's opener id for "handset/phone"
+        let winPhone = null;
+        ctx.ui.addChatWindow({
+            id: 'phone', label: 'Phone', icon: 'fa-mobile-screen-button',
+            when: () => isMobile(),
+            render(body) {
+                body.innerHTML = '<div class="hs-window-screen"></div>';
+                winPhone = createPhone(body.firstElementChild, {
+                    store, esc, onError: showError,
+                    onReference: () => CoreAPI.showToast('Referencing a conversation in the roleplay comes in a later version.', 'info', 4000),
+                });
+            },
+            onOpen() { winPhone?.render(); },
+        });
+        const windowOpen = () => document.getElementById(WIN_BTN)?.classList.contains('is-panel-open');
+        // open the phone where this form factor keeps it, at a thread or its home
+        function openPhone(convId) {
+            const opener = isMobile() && document.getElementById(WIN_BTN);
+            if (!opener) { ensureMounted()?.open(convId); return; }
+            if (!windowOpen()) opener.click(); // the header delegates an opener's click to its window (render runs then)
+            if (convId) winPhone?.openThread(convId); else winPhone?.render();
+        }
+        // the unread dot: the core's own is-marked, on the window's opener, its phone tile, and the options
+        // button that holds the tile (only while we set it there, so the core's own marks stay the core's)
+        let optionsMarkedByUs = false;
+        function paintDots() {
+            const on = store.totalUnread() > 0;
+            document.getElementById(WIN_BTN)?.classList.toggle('is-marked', on);
+            document.querySelector(`[data-opt="win:${WIN_BTN}"]`)?.classList.toggle('is-marked', on);
+            const opts = document.getElementById('chatConvOptions');
+            if (!opts) return;
+            if (on && isMobile() && !opts.classList.contains('is-marked')) { opts.classList.add('is-marked'); optionsMarkedByUs = true; }
+            else if ((!on || !isMobile()) && optionsMarkedByUs) { opts.classList.remove('is-marked'); optionsMarkedByUs = false; }
+        }
+        const offDots = store.subscribe(() => paintDots());
+        // the options sheet is built when it opens, and the core repaints its button's marks: paint again after
+        const dotWatch = new MutationObserver(() => {
+            if (!store.totalUnread()) return;
+            const tile = document.querySelector(`[data-opt="win:${WIN_BTN}"]`);
+            const opts = document.getElementById('chatConvOptions');
+            if ((tile && !tile.classList.contains('is-marked')) || (isMobile() && opts && !opts.classList.contains('is-marked'))) {
+                if (opts && !opts.classList.contains('is-marked')) optionsMarkedByUs = false;
+                paintDots();
+            }
+        });
+        dotWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+
         // ---------------- following the open chat ----------------
         function follow(chatId) {
             if (!chatId) return;
@@ -141,7 +192,7 @@ export default {
         for (const name of ['message.updated', 'message.deleted', 'message.created']) {
             ctx.events.on(name, ({ chatId }) => { if (chatId && chatId === store.chatId) reloadSoon(); });
         }
-        ctx.events.on('ui.formFactorChanged', () => mounted?.place?.());
+        ctx.events.on('ui.formFactorChanged', () => { mounted?.place?.(); if (isMobile()) mounted?.close?.(); paintDots(); });
         ctx.events.on('chat.updated', ({ ids, origin }) => { if (origin === 'remote' && ids.includes(store.chatId)) reloadSoon(); });
 
         // ---------------- the phone card in a reply ----------------
@@ -187,7 +238,7 @@ export default {
                 }).join('')}</div>`;
             card.onclick = (e) => {
                 if (!e.target.closest('[data-hs-insert-open], .hs-insert-thread')) return;
-                ensureMounted()?.open(head.id);
+                openPhone(head.id);
             };
         }
 
@@ -242,6 +293,11 @@ export default {
 
         teardown = [
             () => mounted?.destroy?.(),
+            () => { offDots(); dotWatch.disconnect(); winPhone?.destroy?.(); winPhone = null; },
+            () => {
+                document.getElementById(WIN_BTN)?.classList.remove('is-marked');
+                if (optionsMarkedByUs) document.getElementById('chatConvOptions')?.classList.remove('is-marked');
+            },
             () => document.querySelectorAll('.hs-insert').forEach(n => n.remove()),
         ];
     },
