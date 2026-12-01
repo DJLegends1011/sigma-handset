@@ -158,7 +158,6 @@ export default {
         // the unread dot: the core's own is-marked, on the window's opener, its phone tile, and the options
         // button that holds the tile (only while we set it there, so the core's own marks stay the core's)
         let optionsMarkedByUs = false;
-        let selfWrite = false;
         function paintDots() {
             const on = store.totalUnread() > 0;
             document.getElementById(WIN_BTN)?.classList.toggle('is-marked', on);
@@ -166,17 +165,16 @@ export default {
             const opts = document.getElementById('chatConvOptions');
             if (!opts) return;
             watchOptions(opts);
-            selfWrite = true;
             if (on && isMobile() && !opts.classList.contains('is-marked')) { opts.classList.add('is-marked'); optionsMarkedByUs = true; }
             else if ((!on || !isMobile()) && optionsMarkedByUs) { opts.classList.remove('is-marked'); optionsMarkedByUs = false; }
-            selfWrite = false;
+            // our own writes are dropped here, before the observer's (later) callback can read them as the core's
+            optsWatch.takeRecords();
         }
         const offDots = store.subscribe(() => paintDots());
         // The options button alone is watched: the core repaints its marks (a reply's commit). A mark the core
         // adds is the core's from then on; a mark it clears while texts wait is painted again.
         let watchedOpts = null;
         const optsWatch = new MutationObserver((records) => {
-            if (selfWrite) return;
             const opts = watchedOpts;
             const now = opts?.classList.contains('is-marked');
             const was = records.some(r => /(^|\s)is-marked(\s|$)/.test(r.oldValue || ''));
