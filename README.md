@@ -5,13 +5,14 @@ An in-world phone for roleplay chats in [Project Σ](https://github.com/Sillyano
 > Made by a community member, not the Σ team. Read "What it reads, writes and sends" below before you install.
 
 <p>
-  <img src="docs/images/mobile-thread.png" width="240" alt="A text thread with Kirishima on the phone">
+  <img src="docs/images/mobile-thread.png" width="240" alt="A text thread with Kirishima in the Phone window on a phone">
   <img src="docs/images/desktop.png" width="560" alt="The phone floating over a Sigma chat on desktop, with phone cards in the reply">
 </p>
 
 ## What it does
 
-- **A floating phone** over the open conversation. A round launcher (drag it anywhere; it remembers where, on desktop and phone separately) opens a handset you can drag by its frame. On a phone it goes full screen.
+- **On desktop, a floating phone** over the open conversation: a round launcher (drag it anywhere; it remembers where) opens a handset you can drag by its frame.
+- **On a phone, a Phone window** like Gallery or Lorebooks: its tile sits under Windows in the chat's options, with a dot when texts are waiting.
 - **Text anyone in the story**, or start a group. They answer through your own model, in their own texting voice, from their card (the chat's character) or what the story showed of them, with the recent roleplay as context.
 - **Characters text you from the story.** The roleplay writes `<phone from="Kirishima" to="{{user}}">on my way</phone>` (or `chat="Class 3-A"` for a group) inside its reply. The reply shows it as a phone card, and the text lands in the phone.
 - **Swipes and deletes just work.** Texts the story wrote live in the reply itself, so a swipe or delete takes them away and swiping back brings them back. Texts you type on the phone follow the reply they were sent after, the same way.
@@ -19,9 +20,9 @@ An in-world phone for roleplay chats in [Project Σ](https://github.com/Sillyano
 - **A live clock**: real time (your device), or story time that you set and that runs on live from there, with timeskips. Changing the clock never moves texts already sent.
 - **Each chat keeps its own phone**, in the chat's own data, so it travels with branches and exports.
 
-| Reply with phone cards | Home | Clock | New message |
-|---|---|---|---|
-| <img src="docs/images/mobile-cards.png" width="190"> | <img src="docs/images/mobile-home.png" width="190"> | <img src="docs/images/mobile-clock.png" width="190"> | <img src="docs/images/mobile-new.png" width="190"> |
+| Reply with phone cards | Phone under Windows | Home | Clock | New message |
+|---|---|---|---|---|
+| <img src="docs/images/mobile-cards.png" width="160"> | <img src="docs/images/mobile-windows.png" width="160"> | <img src="docs/images/mobile-home.png" width="160"> | <img src="docs/images/mobile-clock.png" width="160"> | <img src="docs/images/mobile-new.png" width="160"> |
 
 The Notes, Camera, Social and Trackers tiles on the home screen are placeholders for later versions.
 
